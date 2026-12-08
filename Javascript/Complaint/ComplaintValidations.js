@@ -61,3 +61,55 @@ RJP.ComplaintValidations = {
         );
     }
 };
+
+
+
+/*
+Validation: V04 - Complaint Date Cannot Be in the Future
+Table: Complaint
+Field: rjp_complaintdate
+Event: Complaint Date OnChange
+Purpose: Displays an error when Complaint Date is later than today.
+*/
+function validateComplaintDate(executionContext) {
+    var formContext = executionContext.getFormContext();
+
+    var complaintDateAttribute =
+        formContext.getAttribute("rjp_complaintdate");
+
+    var complaintDateControl =
+        formContext.getControl("rjp_complaintdate");
+
+    if (complaintDateAttribute == null || complaintDateControl == null) {
+        return;
+    }
+
+    complaintDateControl.clearNotification("futureDateError");
+
+    var complaintDate = complaintDateAttribute.getValue();
+
+    if (complaintDate == null) {
+        return;
+    }
+
+    var selectedDate = new Date(
+        complaintDate.getFullYear(),
+        complaintDate.getMonth(),
+        complaintDate.getDate()
+    );
+
+    var currentDate = new Date();
+
+    var today = new Date(
+        currentDate.getFullYear(),
+        currentDate.getMonth(),
+        currentDate.getDate()
+    );
+
+    if (selectedDate > today) {
+        complaintDateControl.setNotification(
+            "Complaint Date cannot be later than today.",
+            "futureDateError"
+        );
+    }
+}
