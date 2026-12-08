@@ -39,5 +39,27 @@ namespace ACRVS.Validations.Common
 
             return null;
         }
+
+        public static Entity MergeEntity(
+            Entity target,
+            Entity preImage)
+        {
+            Entity merged =
+                new Entity(
+                    preImage.LogicalName,
+                    preImage.Id);
+
+            foreach (var attribute in preImage.Attributes)
+            {
+                merged[attribute.Key] = attribute.Value;
+            }
+
+            foreach (var attribute in target.Attributes)
+            {
+                merged[attribute.Key] = attribute.Value;
+            }
+
+            return merged;
+        }
     }
 }

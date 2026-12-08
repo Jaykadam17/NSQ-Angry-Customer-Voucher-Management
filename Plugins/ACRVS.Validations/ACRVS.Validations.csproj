@@ -96,12 +96,16 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Common\ConfigKeys.cs" />
+    <Compile Include="Common\ConfigService.cs" />
     <Compile Include="Common\LogicalNames.cs" />
     <Compile Include="Common\Messages.cs" />
     <Compile Include="Common\OptionSetValues.cs" />
     <Compile Include="Common\PluginBase.cs" />
     <Compile Include="Common\PluginHelpers.cs" />
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
+    <Compile Include="Common\SeverityEngine.cs" />
+    <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
+    <Compile Include="Complaint\ComplaintSeverityCalculationPlugin.cs" />
     <Compile Include="Complaint\ComplaintSubmitPlugin.cs" />
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
