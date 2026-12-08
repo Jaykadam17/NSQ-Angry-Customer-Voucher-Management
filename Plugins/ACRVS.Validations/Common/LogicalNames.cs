@@ -1,12 +1,15 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
-namespace ACRVS.Validations.Common
+﻿namespace ACRVS.Validations.Common
 {
-    internal class LogicalNames
+    internal static class LogicalNames
     {
+        public const string Complaint = "rjp_complaint";
+        public const string Task = "task";
+
+        public const string Satisfaction = "rjp_satisfaction";
+
+        public const string RegardingObjectId = "regardingobjectid";
+
+        public const string StateCode = "statecode";
+        public const string StatusCode = "statuscode";
     }
 }
