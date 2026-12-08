@@ -15,6 +15,14 @@ namespace ACRVS.Validations.Task
             IOrganizationService service,
             ITracingService tracingService)
         {
+            if (context.Depth > 1)
+            {
+                tracingService.Trace(
+                    $"Plugin skipped due to Depth = {context.Depth}");
+
+                return;
+            }
+
             try
             {
                 tracingService.Trace("TaskSatisfactionSyncPlugin Started");
