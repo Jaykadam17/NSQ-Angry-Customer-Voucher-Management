@@ -108,6 +108,7 @@
     <Compile Include="Complaint\ComplaintSeverityCalculationPlugin.cs" />
     <Compile Include="Complaint\ComplaintSubmitPlugin.cs" />
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />
+    <Compile Include="Decision\VoucherCancellationPlugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Task\TaskSatisfactionSyncPlugin.cs" />
     <Compile Include="Voucher\VoucherHistoryPlugin.cs" />
