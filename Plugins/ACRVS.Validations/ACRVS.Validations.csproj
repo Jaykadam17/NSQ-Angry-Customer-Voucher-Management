@@ -110,6 +110,7 @@
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Task\TaskSatisfactionSyncPlugin.cs" />
+    <Compile Include="Voucher\VoucherHistoryPlugin.cs" />
     <Compile Include="Voucher\VoucherIssuancePlugin.cs" />
   </ItemGroup>
   <ItemGroup>
