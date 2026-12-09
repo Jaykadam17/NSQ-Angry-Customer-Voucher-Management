@@ -105,6 +105,7 @@
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
     <Compile Include="Common\SeverityEngine.cs" />
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
+    <Compile Include="Complaint\ComplaintReopenPlugin.cs" />
     <Compile Include="Complaint\ComplaintSeverityCalculationPlugin.cs" />
     <Compile Include="Complaint\ComplaintSubmitPlugin.cs" />
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />

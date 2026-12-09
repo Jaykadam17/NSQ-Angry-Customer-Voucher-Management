@@ -112,3 +112,50 @@ function showVoucherHistoryWarning(executionContext) {
         );
     }
 }
+////////////////////////////////////////////////////////////////////////////////////
+//Reopen Complaint Validation
+function validateReopenComplaint(primaryControl) {
+
+    // Get the current Complaint form
+    const formContext = primaryControl;
+
+    // Get Complaint Status and Closure Reason
+    const status =
+        formContext.getAttribute("rjp_complaintstatus").getValue();
+
+    const closureReason =
+        formContext.getAttribute("rjp_closurereason").getValue();
+
+    // Replace these with actual Choice values
+    const CLOSED = 911760006;
+    const VOUCHER_ISSUED = 1;
+    const VOUCHER_REJECTED = 2;
+    const SUPERSEDED = 3;
+
+    // Only Closed Complaints can be reopened
+    if (status !== CLOSED) {
+        Xrm.Navigation.openAlertDialog({
+            text: "Only a Closed Complaint can be reopened."
+        });
+
+        return;
+    }
+
+    // Check allowed Closure Reasons
+    if (
+        closureReason !== VOUCHER_ISSUED &&
+        closureReason !== VOUCHER_REJECTED &&
+        closureReason !== SUPERSEDED
+    ) {
+        Xrm.Navigation.openAlertDialog({
+            text: "This Closure Reason does not allow reopening."
+        });
+
+        return;
+    }
+
+    // Validation passed
+    Xrm.Navigation.openAlertDialog({
+        text: "Complaint is valid for reopening."
+    });
+}
