@@ -4,12 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace ACRVS.Validations.Common
-{
-    internal class ConfigKeys
-    {
-    }
-}
+
 ﻿namespace ACRVS.Validations.Common
 {
     internal static class ConfigKeys
