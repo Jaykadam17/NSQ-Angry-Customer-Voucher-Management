@@ -84,7 +84,7 @@ RJP.ComplaintValidations = {
                 RJP.ComplaintValidations.DELAYED_CHECK_IN
             ) {
                 checkRequiredField(
-                    "rjp_checkindelayhours",
+                    "rjp_checkindelay",
                     "Check-in Delay"
                 );
             }
