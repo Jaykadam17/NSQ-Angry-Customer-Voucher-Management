@@ -55,42 +55,38 @@ namespace ACRVS.Validations.Common
             return config;
         }
 
-        public string GetValue(string key)
+        public decimal GetDecimalValue(string key)
         {
             Entity config = Get(key);
 
-            return config.GetAttributeValue<string>(
-                LogicalNames.Value);
-        }
+            decimal? value =
+                config.GetAttributeValue<decimal?>(
+                    LogicalNames.Value);
 
-        public decimal GetDecimalValue(string key)
-        {
-            string value = GetValue(key);
-
-            if (!decimal.TryParse(
-                value,
-                out decimal result))
+            if (!value.HasValue)
             {
                 throw new InvalidPluginExecutionException(
-                    $"Configuration value '{key}' is not a valid decimal.");
+                    $"Configuration value '{key}' is missing.");
             }
 
-            return result;
+            return value.Value;
         }
 
         public int GetIntValue(string key)
         {
-            string value = GetValue(key);
+            Entity config = Get(key);
 
-            if (!int.TryParse(
-                value,
-                out int result))
+            decimal? value =
+                config.GetAttributeValue<decimal?>(
+                    LogicalNames.Value);
+
+            if (!value.HasValue)
             {
                 throw new InvalidPluginExecutionException(
-                    $"Configuration value '{key}' is not a valid integer.");
+                    $"Configuration value '{key}' is missing.");
             }
 
-            return result;
+            return (int)value.Value;
         }
     }
 }

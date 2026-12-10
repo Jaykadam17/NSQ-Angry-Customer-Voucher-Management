@@ -28,14 +28,41 @@
 
         public const string PremiumMax = "rjp_premiummax";
 
-        public const string IncidentType = "rjp_IncidentType";
+        public const string IncidentType = "rjp_incidenttype";
 
-        public const string CheckInDelay = "rjp_CheckinDelay";
+        public const string CheckInDelay = "rjp_checkindelay";
 
-        public const string AlternateOffered = "rjp_EqualorBetterAlternateOffered";
+        public const string AlternateOffered = "rjp_equalorbetteralternateoffered";
 
-        public const string CalculatedSeverity = "rjp_CalculatedSeverity";
+        public const string CalculatedSeverity = "rjp_calculatedseverity";
 
         public const string EffectiveSeverity = "rjp_effectiveseverity";
+
+        // Voucher
+        public const string Voucher = "rjp_voucher";
+
+        public const string VoucherAmount = "rjp_voucheramount";
+
+        public const string VoucherNumber = "rjp_vouchernumber";
+
+        public const string VoucherStatus = "rjp_voucherstatus";
+
+        public const string LinkedComplaint = "rjp_linkedcomplaint";
+
+        public const string Customer = "rjp_customer";
+
+        public const string IssueDate = "rjp_issuedate";
+
+        public const string ExpiryDate = "rjp_expirydate";
+
+        public const string SeveritySnapshot =
+            "rjp_severitysnapshot";
+
+        public const string IncidentTypeSnapshot =
+            "rjp_incidenttypesnapshot";
+
+        public const string CustomerTierSnapshot =
+            "rjp_customertiersnapshot";
+
     }
 }
