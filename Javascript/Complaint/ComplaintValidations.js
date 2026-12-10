@@ -164,49 +164,156 @@ function showVoucherHistoryWarning(executionContext) {
     }
 }
 ////////////////////////////////////////////////////////////////////////////////////
-//Reopen Complaint Validation
-function validateReopenComplaint(primaryControl) {
+
+// Reopens a valid Closed Complaint
+function reopenComplaint(primaryControl) {
 
     // Get the current Complaint form
-    const formContext = primaryControl;
+    var formContext = primaryControl;
 
-    // Get Complaint Status and Closure Reason
-    const status =
-        formContext.getAttribute("rjp_complaintstatus").getValue();
+    // Get Complaint Status and Closure Reason fields
+    var statusField =
+        formContext.getAttribute("rjp_complaintstatus");
 
-    const closureReason =
-        formContext.getAttribute("rjp_closurereason").getValue();
+    var closureReasonField =
+        formContext.getAttribute("rjp_closurereason");
 
-    // Replace these with actual Choice values
-    const CLOSED = 911760006;
-    const VOUCHER_ISSUED = 1;
-    const VOUCHER_REJECTED = 2;
-    const SUPERSEDED = 3;
-
-    // Only Closed Complaints can be reopened
-    if (status !== CLOSED) {
-        Xrm.Navigation.openAlertDialog({
-            text: "Only a Closed Complaint can be reopened."
-        });
-
+    // Stop if fields are missing from the form
+    if (!statusField || !closureReasonField) {
+        showMessage(
+            "Complaint Status or Closure Reason was not found."
+        );
         return;
     }
 
-    // Check allowed Closure Reasons
+    var complaintStatus = statusField.getValue();
+    var closureReason = closureReasonField.getValue();
+
+    // Complaint Status Choice values
+    var UNDER_REVIEW = 911760002;
+    var CLOSED = 911760006;
+
+    // Replace these with actual Closure Reason Choice values
+    var VOUCHER_ISSUED = 1;
+    var VOUCHER_REJECTED = 2;
+    var SUPERSEDED = 3;
+    var NOT_ELIGIBLE = 4;
+    var DUPLICATE = 5;
+
+    // Only a Closed Complaint can be reopened
+    if (complaintStatus !== CLOSED) {
+        showMessage(
+            "Only a Closed Complaint can be reopened."
+        );
+        return;
+    }
+
+    // Closure Reason must have a value
+    if (closureReason === null) {
+        showMessage(
+            "Closure Reason is required before reopening."
+        );
+        return;
+    }
+
+    // Block Not Eligible and Duplicate Complaints
     if (
-        closureReason !== VOUCHER_ISSUED &&
-        closureReason !== VOUCHER_REJECTED &&
-        closureReason !== SUPERSEDED
+        closureReason === NOT_ELIGIBLE ||
+        closureReason === DUPLICATE
     ) {
-        Xrm.Navigation.openAlertDialog({
-            text: "This Closure Reason does not allow reopening."
-        });
-
+        showMessage(
+            "Complaints closed as Not Eligible or Duplicate " +
+            "cannot be reopened."
+        );
         return;
     }
 
-    // Validation passed
+    // Check the allowed Closure Reasons
+    var isAllowedReason =
+        closureReason === VOUCHER_ISSUED ||
+        closureReason === VOUCHER_REJECTED ||
+        closureReason === SUPERSEDED;
+
+    if (!isAllowedReason) {
+        showMessage(
+            "The selected Closure Reason does not allow reopening."
+        );
+        return;
+    }
+
+    // Get the current Complaint ID
+    var complaintId =
+        formContext.data.entity.getId();
+
+    if (!complaintId) {
+        showMessage(
+            "Please save the Complaint before reopening."
+        );
+        return;
+    }
+
+    // Remove brackets from the Complaint ID
+    complaintId =
+        complaintId.replace("{", "").replace("}", "");
+
+    // Check if an Issued Voucher exists
+    var query =
+        "?$select=rjp_voucherid" +
+        "&$filter=_rjp_linkedcomplaint_value eq " +
+        complaintId +
+        " and rjp_voucherstatus eq 911760002" +
+        "&$top=1";
+
+    Xrm.WebApi.retrieveMultipleRecords(
+        "rjp_voucher",
+        query
+    ).then(
+        function success(result) {
+
+            // Block reopening if an Issued Voucher exists
+            if (result.entities.length > 0) {
+                showMessage(
+                    "Cancel the Issued Voucher before reopening " +
+                    "the Complaint."
+                );
+                return;
+            }
+
+            // Reopen the Complaint
+            statusField.setValue(UNDER_REVIEW);
+            statusField.setSubmitMode("always");
+
+            formContext.data.save().then(
+                function saveSuccess() {
+                    showMessage(
+                        "Complaint reopened successfully."
+                    );
+
+                    formContext.ui.refreshRibbon();
+                },
+                function saveError(error) {
+                    showMessage(
+                        "Complaint could not be reopened. " +
+                        error.message
+                    );
+                }
+            );
+        },
+        function queryError(error) {
+            showMessage(
+                "Voucher history could not be checked. " +
+                error.message
+            );
+        }
+    );
+}
+
+
+// Common function to display an alert
+function showMessage(message) {
+
     Xrm.Navigation.openAlertDialog({
-        text: "Complaint is valid for reopening."
+        title: "Reopen Complaint",
+        text: message
     });
 }
