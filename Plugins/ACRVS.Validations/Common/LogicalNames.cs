@@ -64,5 +64,34 @@
         public const string CustomerTierSnapshot =
             "rjp_customertiersnapshot";
 
+        public const string CustomerTier =
+            "rjp_customertier";
+
+        public const string ComplaintNumber =
+            "rjp_complaintnumber";
+
+        // Complaint
+        public const string ApprovalDecision =
+            "rjp_approvaldecision";
+
+        // Voucher
+        public const string VoucherRequestNumber =
+            "rjp_voucherrequestnumber";
+
+        // Complaint Status
+        public const string ComplaintStatus =
+            "rjp_complaintstatus";
+
+        public const string ComplaintDecision =
+            "rjp_complaintdecision";
+
+        public const string ComplaintLookup =
+            "rjp_complaint";
+
+        public const string DecisionType =
+            "rjp_decisiontype";
+
+        public const string VoucherValidityDays =
+            "VOUCHER_VALIDITY_DAYS";
     }
 }

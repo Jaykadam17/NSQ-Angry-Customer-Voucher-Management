@@ -1,5 +1,6 @@
 ﻿using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using System;
 using System.Collections.Generic;
 
 namespace ACRVS.Validations.Common
@@ -14,11 +15,18 @@ namespace ACRVS.Validations.Common
         public ConfigService(
             IOrganizationService service)
         {
-            _service = service;
+            _service = service ?? throw new ArgumentNullException(
+            nameof(service));
         }
 
         public Entity Get(string key)
         {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new InvalidPluginExecutionException(
+                    "Configuration key is required.");
+            }
+
             if (_cache.ContainsKey(key))
             {
                 return _cache[key];
@@ -43,6 +51,12 @@ namespace ACRVS.Validations.Common
             {
                 throw new InvalidPluginExecutionException(
                     $"Configuration key {key} is missing. Contact your administrator.");
+            }
+
+            if (result.Entities.Count > 1)
+            {
+                throw new InvalidPluginExecutionException(
+                    $"Multiple configuration records found for key '{key}'.");
             }
 
             Entity config =
