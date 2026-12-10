@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -102,12 +102,10 @@
     <Compile Include="Common\OptionSetValues.cs" />
     <Compile Include="Common\PluginBase.cs" />
     <Compile Include="Common\PluginHelpers.cs" />
+    <Compile Include="Complaint\ComplaintDuplicatePlugin.cs" />
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
     <Compile Include="Common\SeverityEngine.cs" />
-    <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
-    <Compile Include="Complaint\ComplaintReopenPlugin.cs" />
     <Compile Include="Complaint\ComplaintSeverityCalculationPlugin.cs" />
-    <Compile Include="Complaint\ComplaintSubmitPlugin.cs" />
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />
     <Compile Include="Decision\VoucherCancellationPlugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
