@@ -1,23 +1,25 @@
 // Create project namespace
 var RJP = RJP || {};
 
-// Create Complaint validation namespace
 RJP.ComplaintValidations = {
 
     // Complaint Status choice values
     DRAFT: 911760000,
     SUBMITTED: 911760001,
 
-    // Draft Complaint ko Submitted karta hai
+    // Incident Type choice values
+    // Verify these against the actual Dataverse choices.
+    DELAYED_CHECK_IN: 911760000,
+    ROOM_NOT_AVAILABLE: 911760001,
+
+    // Submit Complaint button
     submitComplaint: function (primaryControl) {
 
         var formContext = primaryControl;
 
-        // Complaint Status field get karo
         var statusField =
             formContext.getAttribute("rjp_complaintstatus");
 
-        // Field form par nahi mila
         if (statusField === null) {
             Xrm.Navigation.openAlertDialog({
                 text: "Complaint Status field was not found."
@@ -25,10 +27,9 @@ RJP.ComplaintValidations = {
             return;
         }
 
-        // Current Complaint Status get karo
         var currentStatus = statusField.getValue();
 
-        // Submit sirf Draft Complaint ke liye allowed hai
+        // Only Draft complaints can be submitted.
         if (currentStatus !== RJP.ComplaintValidations.DRAFT) {
             Xrm.Navigation.openAlertDialog({
                 text: "Only a Draft complaint can be submitted."
@@ -36,25 +37,110 @@ RJP.ComplaintValidations = {
             return;
         }
 
-        // Complaint Status ko Submitted set karo
+        var missingFields = [];
+
+        // Helper function to check mandatory fields.
+        function checkRequiredField(fieldName, displayName) {
+
+            var attribute = formContext.getAttribute(fieldName);
+
+            if (attribute === null) {
+                missingFields.push(displayName);
+                return;
+            }
+
+            var value = attribute.getValue();
+
+            if (
+                value === null ||
+                value === undefined ||
+                (typeof value === "string" && value.trim() === "") ||
+                (Array.isArray(value) && value.length === 0)
+            ) {
+                missingFields.push(displayName);
+            }
+        }
+
+        // Common mandatory fields
+        checkRequiredField("rjp_customerid", "Customer");
+        checkRequiredField("rjp_incidenttype", "Incident Type");
+        checkRequiredField("rjp_issuesummary", "Issue Summary");
+        checkRequiredField("rjp_description", "Description");
+        checkRequiredField("rjp_complaintdate", "Complaint Date");
+        checkRequiredField("rjp_channel", "Channel");
+        checkRequiredField("rjp_reservationnumber", "Reservation Number");
+        checkRequiredField("rjp_hotel", "Hotel");
+
+        // Scenario-specific mandatory fields
+        var incidentTypeField =
+            formContext.getAttribute("rjp_incidenttype");
+
+        if (incidentTypeField !== null) {
+
+            var incidentType = incidentTypeField.getValue();
+
+            if (
+                incidentType ===
+                RJP.ComplaintValidations.DELAYED_CHECK_IN
+            ) {
+                checkRequiredField(
+                    "rjp_checkindelayhours",
+                    "Check-in Delay"
+                );
+            }
+            else if (
+                incidentType ===
+                RJP.ComplaintValidations.ROOM_NOT_AVAILABLE
+            ) {
+                checkRequiredField(
+                    "rjp_equalorbetteralternateoffered",
+                    "Equal-or-Better Alternate Offered"
+                );
+            }
+        }
+
+        // Stop submission if mandatory fields are missing.
+        if (missingFields.length > 0) {
+
+            Xrm.Navigation.openAlertDialog({
+                title: "Complaint Submission Validation",
+                text:
+                    "Please complete the following fields before submitting:\n\n" +
+                    missingFields.join("\n")
+            });
+
+            return;
+        }
+
+        // Change Complaint Status to Submitted.
         statusField.setValue(
             RJP.ComplaintValidations.SUBMITTED
         );
 
         statusField.setSubmitMode("always");
 
-        // Complaint save karo
+        // Save Complaint.
         formContext.data.save().then(
+
             function () {
+
                 Xrm.Navigation.openAlertDialog({
                     text: "Complaint submitted successfully."
                 });
 
                 formContext.ui.refreshRibbon();
             },
+
             function (error) {
+
+                // Restore Draft status if saving fails.
+                statusField.setValue(
+                    RJP.ComplaintValidations.DRAFT
+                );
+
                 Xrm.Navigation.openAlertDialog({
-                    text: "Complaint could not be submitted. " +
+                    text:
+                        "Complaint could not be submitted. " +
                         error.message
                 });
             }
@@ -113,6 +199,56 @@ function validateComplaintDate(executionContext) {
         );
     }
 }
+
+
+// Reservation Number Validation
+
+function validateReservationNumber(executionContext) {
+
+    var formContext = executionContext.getFormContext();
+
+    var field = formContext.getAttribute("rjp_reservationnumber");
+    var control = formContext.getControl("rjp_reservationnumber");
+
+    if (field == null || control == null) {
+        return;
+    }
+
+    var value = field.getValue();
+
+    // Clear previous validation error
+    control.clearNotification("reservationValidation");
+
+    // Allow empty value in Draft
+    if (value == null || value.trim() === "") {
+        field.setValue(null);
+        return;
+    }
+
+    // Remove leading and trailing spaces
+    value = value.trim();
+    field.setValue(value);
+
+    // Allow letters, digits, hyphen and slash only
+    var pattern = /^[A-Za-z0-9/-]+$/;
+
+    if (!pattern.test(value)) {
+
+        control.setNotification(
+            "Reservation Number can contain only letters, numbers, hyphen (-) and slash (/).",
+            "reservationValidation"
+        );
+    }
+}
+
+
+
+
+
+
+
+
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //show_Voucher_History_Warning..
 
