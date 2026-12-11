@@ -3,61 +3,51 @@ using Microsoft.Xrm.Sdk;
 
 namespace ACRVS.Validations.Complaint
 {
-    public class ComplaintSeverityCalculationPlugin
-        : PluginBase
+    // V13: rjp_complaint Create and Update, PreOperation, Synchronous.
+    public class ComplaintSeverityCalculationPlugin : PluginBase
     {
         protected override void ExecutePlugin(
             IPluginExecutionContext context,
             IOrganizationService service,
             ITracingService tracingService)
         {
-            if (context.Depth > 1)
-            {
-                tracingService.Trace(
-                    $"Plugin skipped due to Depth = {context.Depth}");
+            if (context.Depth > 1) return;
 
-                return;
+            Entity target = PluginHelpers.GetTargetEntity(context);
+            if (target == null) return;
+
+            Entity preImage = PluginHelpers.GetPreImage(context);
+            Entity complaint = preImage == null
+                ? target
+                : PluginHelpers.MergeEntity(target, preImage);
+
+            OptionSetValue result = null;
+
+            // An incomplete Draft must still save, so calculate only when the input exists.
+            if (HasInputs(complaint))
+            {
+                SeverityEngine engine = new SeverityEngine(new ConfigService(service));
+                result = new OptionSetValue(engine.CalculateSeverity(complaint));
             }
 
-            Entity target =
-                PluginHelpers.GetTargetEntity(
-                    context);
+            target[LogicalNames.CalculatedSeverity] = result;
+            target[LogicalNames.EffectiveSeverity] = result;
 
-            if (target == null)
+            tracingService.Trace("Severity = {0}", result == null ? "not set" : result.Value.ToString());
+        }
+
+        private static bool HasInputs(Entity complaint)
+        {
+            OptionSetValue type =
+                complaint.GetAttributeValue<OptionSetValue>(LogicalNames.IncidentType);
+            if (type == null) return false;
+
+            if (type.Value == OptionSetValues.IncidentType.DelayedCheckIn)
             {
-                return;
+                return complaint.GetAttributeValue<decimal?>(LogicalNames.CheckInDelay).HasValue;
             }
 
-            Entity preImage =
-                PluginHelpers.GetPreImage(
-                    context);
-
-            Entity complaint =
-                target;
-
-            if (preImage != null)
-            {
-                complaint =
-                    PluginHelpers.MergeEntity(
-                        target,
-                        preImage);
-            }
-
-            ConfigService configService =
-                new ConfigService(
-                    service);
-
-            SeverityEngine severityEngine =
-                new SeverityEngine(
-                    configService);
-
-            int severity =
-                severityEngine.CalculateSeverity(
-                    complaint);
-
-            target[LogicalNames.CalculatedSeverity] =
-                new OptionSetValue(
-                    severity);
+            return complaint.GetAttributeValue<OptionSetValue>(LogicalNames.AlternateOffered) != null;
         }
     }
 }

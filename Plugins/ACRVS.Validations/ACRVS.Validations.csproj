@@ -103,15 +103,15 @@
     <Compile Include="Common\PluginBase.cs" />
     <Compile Include="Common\PluginHelpers.cs" />
     <Compile Include="Complaint\ComplaintDuplicatePlugin.cs" />
-    <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
     <Compile Include="Common\SeverityEngine.cs" />
-    <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
     <Compile Include="Complaint\ComplaintSeverityCalculationPlugin.cs" />
     <Compile Include="Complaint\ComplaintSubmitPlugin.cs" />
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />
     <Compile Include="Decision\VoucherCancellationPlugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\AmountCalculator.cs" />
+    <Compile Include="Services\ClosureService.cs" />
+    <Compile Include="Services\SupersedingComplaintEvaluator.cs" />
     <Compile Include="Task\TaskSatisfactionSyncPlugin.cs" />
     <Compile Include="Voucher\VoucherHistoryPlugin.cs" />
     <Compile Include="Voucher\VoucherIssuancePlugin.cs" />
@@ -120,6 +120,9 @@
     <None Include="ACRVSKey.snk" />
     <None Include="app.config" />
     <None Include="packages.config" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Services\VoucherService.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>
