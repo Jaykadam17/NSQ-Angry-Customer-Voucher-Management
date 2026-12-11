@@ -103,5 +103,11 @@
         public const string HistoryCheckedOn =
             "rjp_historycheckedon";
 
+        public const string ReservationNumber =
+            "rjp_reservationnumber";
+
+        public const string Hotel =
+            "rjp_hotel";
+
     }
 }

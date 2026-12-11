@@ -3,366 +3,120 @@ using ACRVS.Validations.Services;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using System;
+using System.Linq;
 
 namespace ACRVS.Validations.Voucher
 {
     public class VoucherIssuancePlugin : PluginBase
     {
+        private const int UnderReview = 911760002;
+        private const int Closed = 911760006;
+
         protected override void ExecutePlugin(
             IPluginExecutionContext context,
             IOrganizationService service,
             ITracingService tracingService)
         {
-            try
+            if (context.Depth > 1) return;
+
+            Entity decision = PluginHelpers.GetTargetEntity(context);
+            if (decision == null || decision.LogicalName != LogicalNames.ComplaintDecision) return;
+
+            OptionSetValue type = decision.GetAttributeValue<OptionSetValue>(LogicalNames.DecisionType);
+            if (type == null || type.Value != OptionSetValues.DecisionType.Approve) return;
+
+            EntityReference complaintRef =
+                decision.GetAttributeValue<EntityReference>(LogicalNames.ComplaintLookup);
+            if (complaintRef == null)
             {
-                tracingService.Trace(
-                    "VoucherIssuancePlugin started.");
-
-                // Prevent recursive execution.
-                if (context.Depth > 1)
-                {
-                    tracingService.Trace(
-                        $"Plugin skipped due to Depth = {context.Depth}");
-
-                    return;
-                }
-
-                Entity decision =
-                    GetDecisionRecord(
-                        context,
-                        tracingService);
-
-                if (decision == null)
-                {
-                    return;
-                }
-
-                if (!IsVoucherDecision(
-                    decision,
-                    tracingService))
-                {
-                    tracingService.Trace(
-                        "Decision does not require Voucher issuance.");
-
-                    return;
-                }
-
-                Entity complaint =
-                    GetComplaint(
-                        decision,
-                        service,
-                        tracingService);
-
-                tracingService.Trace(
-                    "Checking for existing Voucher.");
-
-                PreventDuplicateVoucher(
-                    complaint.Id,
-                    service,
-                    tracingService);
-
-                CreateVoucher(
-                    complaint,
-                    service,
-                    tracingService);
-
-                tracingService.Trace(
-                    "VoucherIssuancePlugin completed successfully.");
-            }
-            catch (InvalidPluginExecutionException ex)
-            {
-                tracingService.Trace(
-                    $"Business validation failed: {ex.Message}");
-
-                throw;
-            }
-            catch (Exception ex)
-            {
-                tracingService.Trace(
-                    $"Unexpected error: {ex}");
-
-                throw new InvalidPluginExecutionException(
-                    $"Voucher issuance failed. {ex.Message}",
-                    ex);
-            }
-        }
-
-        /// <summary>
-        /// Retrieves the Complaint Decision record from
-        /// the plugin execution context.
-        /// </summary>
-        private static Entity GetDecisionRecord(
-            IPluginExecutionContext context,
-            ITracingService tracingService)
-        {
-            if (!context.InputParameters.Contains(
-                    "Target"))
-            {
-                tracingService.Trace(
-                    "Target not found.");
-
-                return null;
+                throw new InvalidPluginExecutionException("Complaint Decision must reference a Complaint.");
             }
 
-            if (!(context.InputParameters["Target"]
-                    is Entity decision))
-            {
-                tracingService.Trace(
-                    "Target is not an Entity.");
+            VoucherService vouchers = new VoucherService(service);
+            vouchers.Lock(complaintRef.Id);
 
-                return null;
+            Entity complaint = service.Retrieve(
+                LogicalNames.Complaint,
+                complaintRef.Id,
+                new ColumnSet(
+                    LogicalNames.ComplaintStatus,
+                    LogicalNames.CustomerTier,
+                    LogicalNames.EffectiveSeverity,
+                    LogicalNames.CalculatedSeverity,
+                    LogicalNames.IncidentType,
+                    LogicalNames.Customer,
+                    LogicalNames.Hotel,
+                    LogicalNames.ReservationNumber));
+
+            OptionSetValue status = complaint.GetAttributeValue<OptionSetValue>(LogicalNames.ComplaintStatus);
+            if (status == null || status.Value != UnderReview)
+            {
+                throw new InvalidPluginExecutionException("Only an Under Review complaint can be approved.");
             }
 
-            if (decision.LogicalName != LogicalNames.ComplaintDecision)
+            var candidate = new SupersedingComplaintEvaluator(service).FindCandidate(complaint);
+            if(candidate != null)
             {
-                tracingService.Trace(
-                    "Plugin executed for incorrect table.");
-
-                return null;
+                new ClosureService(service)
+                    .CloseAsSuperseded(complaint.Id, candidate.Id);
+                return;
             }
 
-            return decision;
-        }
-
-        /// <summary>
-        /// Checks whether the Complaint Decision
-        /// should issue a Voucher.
-        /// </summary>
-        private static bool IsVoucherDecision(
-            Entity decision,
-            ITracingService tracingService)
-        {
-            OptionSetValue decisionType =
-                decision.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.DecisionType);
-
-            if (decisionType == null)
+            if (vouchers.Find(complaintRef.Id, OptionSetValues.VoucherStatus.Issued) != null)
             {
-                throw new InvalidPluginExecutionException(
-                    "Decision Type is required.");
+                throw new InvalidPluginExecutionException("This complaint already has an issued voucher.");
             }
 
-            tracingService.Trace(
-                $"Decision Type = {decisionType.Value}");
-
-            return
-                decisionType.Value ==
-                    OptionSetValues.DecisionType.Approve
-                ||
-                decisionType.Value ==
-                    OptionSetValues.DecisionType.OverrideApprove;
-        }
-
-        /// <summary>
-        /// Retrieves the Complaint associated with
-        /// the Complaint Decision.
-        /// </summary>
-        private static Entity GetComplaint(
-            Entity decision,
-            IOrganizationService service,
-            ITracingService tracingService)
-        {
-            EntityReference complaintReference =
-                decision.GetAttributeValue<EntityReference>(
-                    LogicalNames.ComplaintLookup);
-
-            if (complaintReference == null)
+            Entity pending = vouchers.Find(complaintRef.Id, OptionSetValues.VoucherStatus.PendingApproval);
+            if (pending == null)
             {
-                throw new InvalidPluginExecutionException(
-                    "Complaint Decision must reference a Complaint.");
+                throw new InvalidPluginExecutionException("No Pending Approval voucher exists for this complaint.");
             }
 
-            tracingService.Trace(
-                "Retrieving Complaint.");
-
-            Entity complaint =
-                service.Retrieve(
-                    LogicalNames.Complaint,
-                    complaintReference.Id,
-                    new ColumnSet(
-                        LogicalNames.Customer,
-                        LogicalNames.CustomerTier,
-                        LogicalNames.EffectiveSeverity,
-                        LogicalNames.IncidentType));
-
-            if (complaint == null)
-            {
-                throw new InvalidPluginExecutionException(
-                    "Complaint could not be found.");
-            }
-
-            return complaint;
-        }
-
-        
-
-        /// <summary>
-        /// Prevents multiple vouchers being issued
-        /// for the same Complaint.
-        /// </summary>
-        private static void PreventDuplicateVoucher(
-            Guid complaintId,
-            IOrganizationService service,
-            ITracingService tracingService)
-        {
-            QueryExpression query =
-                new QueryExpression(
-                    LogicalNames.Voucher);
-
-            query.ColumnSet =
-                new ColumnSet(false);
-
-            query.Criteria.AddCondition(
-                LogicalNames.LinkedComplaint,
-                ConditionOperator.Equal,
-                complaintId);
-
-            EntityCollection existingVouchers =
-                service.RetrieveMultiple(query);
-
-            if (existingVouchers.Entities.Count > 0)
-            {
-                tracingService.Trace(
-                    "Duplicate Voucher detected.");
-
-                throw new InvalidPluginExecutionException(
-                    "A Voucher already exists for this Complaint.");
-            }
-        }
-
-        /// <summary>
-        /// Creates a new Voucher using Complaint
-        /// information and configured business rules.
-        /// </summary>
-        private static void CreateVoucher(
-            Entity complaint,
-            IOrganizationService service,
-            ITracingService tracingService)
-        {
             OptionSetValue severity =
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.EffectiveSeverity);
-
-            if (severity == null)
+                complaint.GetAttributeValue<OptionSetValue>(LogicalNames.EffectiveSeverity) ??
+                complaint.GetAttributeValue<OptionSetValue>(LogicalNames.CalculatedSeverity);
+            OptionSetValue tier = complaint.GetAttributeValue<OptionSetValue>(LogicalNames.CustomerTier);
+            if (severity == null || tier == null)
             {
-                throw new InvalidPluginExecutionException(
-                    "Effective Severity is missing on the Complaint.");
+                throw new InvalidPluginExecutionException("Severity or Customer Tier is missing on the Complaint.");
             }
 
-            tracingService.Trace(
-                $"Effective Severity = {severity.Value}");
+            ConfigService config = new ConfigService(service);
+            decimal amount = new AmountCalculator(config).CalculateAmount(severity.Value, tier.Value);
 
-            OptionSetValue customerTier =
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.CustomerTier);
-
-            if (customerTier == null)
-            {
-                throw new InvalidPluginExecutionException(
-                    "Customer Tier is missing on the Complaint.");
-            }
-
-            tracingService.Trace(
-                $"Customer Tier = {customerTier.Value}");
-
-            EntityReference customer =
-                complaint.GetAttributeValue<EntityReference>(
-                    LogicalNames.Customer);
-
-            if (customer == null)
-            {
-                throw new InvalidPluginExecutionException(
-                    "Customer lookup is missing on the Complaint.");
-            }
-
-            tracingService.Trace(
-                "Calculating Voucher Amount.");
-
-            ConfigService configService =
-                new ConfigService(service);
-
-            AmountCalculator amountCalculator =
-                new AmountCalculator(configService);
-
-            decimal voucherAmount =
-                amountCalculator.CalculateAmount(
-                    severity.Value,
-                    customerTier.Value);
-
-            tracingService.Trace(
-                $"Voucher Amount = {voucherAmount}");
-
-            int validityDays =
-                configService.GetIntValue(
-                    ConfigKeys.VoucherValidityDays);
-
-            tracingService.Trace(
-                $"Voucher Validity Days = {validityDays}");
-
+            int validityDays = config.GetIntValue(ConfigKeys.VoucherValidityDays);
             if (validityDays <= 0)
             {
-                throw new InvalidPluginExecutionException(
-                    "Voucher Validity Days must be greater than zero.");
+                throw new InvalidPluginExecutionException("Voucher Validity Days must be greater than zero.");
             }
 
-            DateTime issueDate =
-                DateTime.UtcNow.Date;
+            DateTime issueDate = DateTime.UtcNow.AddMinutes(330).Date; // IST
 
-            DateTime expiryDate =
-                issueDate.AddDays(
-                    validityDays);
+            Entity voucher = new Entity(LogicalNames.Voucher, pending.Id);
+            voucher[LogicalNames.VoucherAmount] = new Money(amount);
+            voucher[LogicalNames.VoucherStatus] = new OptionSetValue(OptionSetValues.VoucherStatus.Issued);
+            voucher[LogicalNames.IssueDate] = issueDate;
+            voucher[LogicalNames.ExpiryDate] = issueDate.AddDays(validityDays);
+            voucher[LogicalNames.SeveritySnapshot] = severity;
+            voucher[LogicalNames.CustomerTierSnapshot] = tier;
+            voucher[LogicalNames.IncidentTypeSnapshot] =
+                complaint.GetAttributeValue<OptionSetValue>(LogicalNames.IncidentType);
 
-            Entity voucher =
-                new Entity(
-                    LogicalNames.Voucher);
-
-            voucher[LogicalNames.LinkedComplaint] =
-                complaint.ToEntityReference();
-
-            voucher[LogicalNames.Customer] =
-                customer;
-
-            voucher[LogicalNames.VoucherAmount] =
-                new Money(voucherAmount);
-
-            voucher[LogicalNames.VoucherStatus] =
-                new OptionSetValue(
-                    OptionSetValues.VoucherStatus.Issued);
-
-            voucher[LogicalNames.IssueDate] =
-                issueDate;
-
-            voucher[LogicalNames.ExpiryDate] =
-                expiryDate;
-
-            voucher[LogicalNames.SeveritySnapshot] =
-                severity;
-
-            voucher[LogicalNames.CustomerTierSnapshot] =
-                customerTier;
-
-            OptionSetValue incidentType =
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.IncidentType);
-
-            if (incidentType != null)
+            string requestNo = pending.GetAttributeValue<string>(LogicalNames.VoucherRequestNumber);
+            if (!string.IsNullOrWhiteSpace(requestNo))
             {
-                voucher[LogicalNames.IncidentTypeSnapshot] =
-                    incidentType;
+                voucher[LogicalNames.VoucherNumber] = "HV-" + new string(requestNo.Where(char.IsDigit).ToArray());
             }
 
-            tracingService.Trace(
-                "Creating Voucher record.");
+            service.Update(voucher);
 
-            tracingService.Trace(
-                "Submitting Voucher create request.");
+            Entity close = new Entity(LogicalNames.Complaint, complaintRef.Id);
+            close[LogicalNames.ComplaintStatus] = new OptionSetValue(Closed);
+            close["rjp_closurereason"] = new OptionSetValue(OptionSetValues.ClosureReason.VoucherIssued);
+            service.Update(close);
 
-            Guid voucherId =
-                service.Create(
-                    voucher);
-
-            tracingService.Trace(
-                $"Voucher created successfully. Id = {voucherId}");
+            tracingService.Trace("Voucher issued. Amount = {0}", amount);
         }
     }
 }
