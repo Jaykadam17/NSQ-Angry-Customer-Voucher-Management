@@ -102,6 +102,7 @@
     <Compile Include="Common\OptionSetValues.cs" />
     <Compile Include="Common\PluginBase.cs" />
     <Compile Include="Common\PluginHelpers.cs" />
+    <Compile Include="Complaint\ComplaintDuplicatePlugin.cs" />
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
     <Compile Include="Common\SeverityEngine.cs" />
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
