@@ -530,3 +530,142 @@ function showResubmitMessage(message) {
         text: message
     });
 }
+
+
+
+
+
+// ==========================================
+// BPF - Register Stage Validation
+// ==========================================
+
+function complaintBpfOnLoad(executionContext) {
+
+    var formContext = executionContext.getFormContext();
+
+    if (!formContext.data || !formContext.data.process) {
+        return;
+    }
+
+    // Register BPF stage validation
+    formContext.data.process.addOnPreStageChange(
+        validateComplaintBpfStage
+    );
+}
+
+
+// ==========================================
+// BPF - Prevent Incorrect Stage Movement
+// ==========================================
+
+function validateComplaintBpfStage(executionContext) {
+
+    var formContext = executionContext.getFormContext();
+    var eventArgs = executionContext.getEventArgs();
+
+    var statusField =
+        formContext.getAttribute("rjp_complaintstatus");
+
+    if (statusField == null) {
+        eventArgs.preventDefault();
+        return;
+    }
+
+    var status = statusField.getValue();
+    var allowedStage = "";
+
+    // Find allowed BPF stage based on Complaint Status
+    if (status === 911760000 || status === 911760003) {
+        allowedStage = "Complaint Intake";
+    }
+    else if (status === 911760001) {
+        allowedStage = "Severity Assessment";
+    }
+    else if (status === 911760002) {
+        allowedStage = "Review & Decision";
+    }
+    else if (status === 911760004 || status === 911760005) {
+        allowedStage = "Resolution Processing";
+    }
+    else if (status === 911760006) {
+        allowedStage = "Case Closure";
+    }
+
+    var targetStage = eventArgs.getStage();
+
+    if (targetStage == null || allowedStage === "") {
+        eventArgs.preventDefault();
+        return;
+    }
+
+    var targetStageName = targetStage.getName();
+
+    // Block incorrect BPF stage movement
+    if (targetStageName !== allowedStage) {
+
+        eventArgs.preventDefault();
+
+        Xrm.Navigation.openAlertDialog({
+            title: "Invalid BPF Stage",
+            text:
+                "Complaint Status allows only the '" +
+                allowedStage +
+                "' stage."
+        });
+    }
+}
+
+
+/ ==========================================
+// BPF - Move to Next Stage After Submission
+// ==========================================
+
+function moveComplaintBpfAfterSubmit(formContext) {
+
+    var currentStage =
+        formContext.data.process.getActiveStage();
+
+    if (currentStage == null) {
+
+        Xrm.Navigation.openAlertDialog({
+            text: "Complaint submitted, but the BPF stage was not found."
+        });
+
+        return;
+    }
+
+    // Move only from Complaint Intake
+    if (currentStage.getName() === "Complaint Intake") {
+
+        formContext.data.process.moveNext(function (result) {
+
+            console.log("BPF Move Result:", result);
+
+            if (result === "success") {
+
+                Xrm.Navigation.openAlertDialog({
+                    text: "Complaint submitted successfully."
+                });
+
+            } else {
+
+                Xrm.Navigation.openAlertDialog({
+                    text:
+                        "Complaint submitted, but BPF movement failed: " +
+                        result
+                });
+            }
+
+            formContext.ui.refreshRibbon();
+        });
+
+    } else {
+
+        Xrm.Navigation.openAlertDialog({
+            text:
+                "Complaint submitted, but the current BPF stage is " +
+                currentStage.getName() +
+                "."
+        });
+    }
+}
