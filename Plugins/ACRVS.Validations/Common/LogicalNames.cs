@@ -64,5 +64,15 @@
         public const string CustomerTierSnapshot =
             "rjp_customertiersnapshot";
 
+       // Complaint Voucher History
+public const string PriorVoucherCount =
+    "rjp_priorvouchercount";
+
+        public const string HistoryWarning =
+            "rjp_historywarning";
+
+        public const string HistoryCheckedOn =
+            "rjp_historycheckedon";
+
     }
 }
