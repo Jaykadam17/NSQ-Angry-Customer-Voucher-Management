@@ -107,6 +107,7 @@
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
     <Compile Include="Complaint\ComplaintSeverityCalculationPlugin.cs" />
     <Compile Include="Complaint\ComplaintSubmitPlugin.cs" />
+	<Compile Include="Complaint\DecisionEmailPlugin.cs" />
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />
     <Compile Include="Decision\VoucherCancellationPlugin.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
