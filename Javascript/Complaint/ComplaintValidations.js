@@ -1,3 +1,4 @@
+//Submit Botton
 // Create project namespace
 var RJP = RJP || {};
 
@@ -8,15 +9,16 @@ RJP.ComplaintValidations = {
     SUBMITTED: 911760001,
 
     // Incident Type choice values
-    // Verify these against the actual Dataverse choices.
     DELAYED_CHECK_IN: 911760000,
     ROOM_NOT_AVAILABLE: 911760001,
 
     // Submit Complaint button
     submitComplaint: function (primaryControl) {
 
+        // Get the current Complaint form
         var formContext = primaryControl;
 
+        // Get Complaint Status field
         var statusField =
             formContext.getAttribute("rjp_complaintstatus");
 
@@ -29,20 +31,21 @@ RJP.ComplaintValidations = {
 
         var currentStatus = statusField.getValue();
 
-        // Only Draft complaints can be submitted.
+        // Only Draft Complaints can be submitted
         if (currentStatus !== RJP.ComplaintValidations.DRAFT) {
             Xrm.Navigation.openAlertDialog({
-                text: "Only a Draft complaint can be submitted."
+                text: "Only a Draft Complaint can be submitted."
             });
             return;
         }
 
         var missingFields = [];
 
-        // Helper function to check mandatory fields.
+        // Checks whether a required field has a value
         function checkRequiredField(fieldName, displayName) {
 
-            var attribute = formContext.getAttribute(fieldName);
+            var attribute =
+                formContext.getAttribute(fieldName);
 
             if (attribute === null) {
                 missingFields.push(displayName);
@@ -54,31 +57,66 @@ RJP.ComplaintValidations = {
             if (
                 value === null ||
                 value === undefined ||
-                (typeof value === "string" && value.trim() === "") ||
-                (Array.isArray(value) && value.length === 0)
+                (typeof value === "string" &&
+                    value.trim() === "") ||
+                (Array.isArray(value) &&
+                    value.length === 0)
             ) {
                 missingFields.push(displayName);
             }
         }
 
         // Common mandatory fields
-        checkRequiredField("rjp_customerid", "Customer");
-        checkRequiredField("rjp_incidenttype", "Incident Type");
-        checkRequiredField("rjp_issuesummary", "Issue Summary");
-        checkRequiredField("rjp_description", "Description");
-        checkRequiredField("rjp_complaintdate", "Complaint Date");
-        checkRequiredField("rjp_channel", "Channel");
-        checkRequiredField("rjp_reservationnumber", "Reservation Number");
-        checkRequiredField("rjp_hotel", "Hotel");
+        checkRequiredField(
+            "rjp_customerid",
+            "Customer"
+        );
 
-        // Scenario-specific mandatory fields
+        checkRequiredField(
+            "rjp_incidenttype",
+            "Incident Type"
+        );
+
+        checkRequiredField(
+            "rjp_issuesummary",
+            "Issue Summary"
+        );
+
+        checkRequiredField(
+            "rjp_description",
+            "Description"
+        );
+
+        checkRequiredField(
+            "rjp_complaintdate",
+            "Complaint Date"
+        );
+
+        checkRequiredField(
+            "rjp_channel",
+            "Channel"
+        );
+
+        checkRequiredField(
+            "rjp_reservationnumber",
+            "Reservation Number"
+        );
+
+        checkRequiredField(
+            "rjp_hotel",
+            "Hotel"
+        );
+
+        // Get Incident Type
         var incidentTypeField =
             formContext.getAttribute("rjp_incidenttype");
 
         if (incidentTypeField !== null) {
 
-            var incidentType = incidentTypeField.getValue();
+            var incidentType =
+                incidentTypeField.getValue();
 
+            // Check-in Delay is required for Delayed Check-in
             if (
                 incidentType ===
                 RJP.ComplaintValidations.DELAYED_CHECK_IN
@@ -88,6 +126,8 @@ RJP.ComplaintValidations = {
                     "Check-in Delay"
                 );
             }
+
+            // Alternate Offered is required for Room Not Available
             else if (
                 incidentType ===
                 RJP.ComplaintValidations.ROOM_NOT_AVAILABLE
@@ -99,27 +139,56 @@ RJP.ComplaintValidations = {
             }
         }
 
-        // Stop submission if mandatory fields are missing.
+        // Stop submission when fields are missing
         if (missingFields.length > 0) {
 
             Xrm.Navigation.openAlertDialog({
                 title: "Complaint Submission Validation",
                 text:
-                    "Please complete the following fields before submitting:\n\n" +
+                    "Please complete the following fields " +
+                    "before submitting:\n\n" +
                     missingFields.join("\n")
             });
 
             return;
         }
 
-        // Change Complaint Status to Submitted.
+        /*
+         * Set Requested By to the current logged-in user.
+         * Do not change the value if it is already populated.
+         */
+        var requestedByField =
+            formContext.getAttribute("rjp_requestedby");
+
+        if (
+            requestedByField !== null &&
+            requestedByField.getValue() === null
+        ) {
+            var userSettings =
+                Xrm.Utility.getGlobalContext().userSettings;
+
+            var currentUser = [{
+                id: userSettings.userId
+                    .replace("{", "")
+                    .replace("}", ""),
+
+                name: userSettings.userName,
+
+                entityType: "systemuser"
+            }];
+
+            requestedByField.setValue(currentUser);
+            requestedByField.setSubmitMode("always");
+        }
+
+        // Change Complaint Status to Submitted
         statusField.setValue(
             RJP.ComplaintValidations.SUBMITTED
         );
 
         statusField.setSubmitMode("always");
 
-        // Save Complaint.
+        // Save Complaint
         formContext.data.save().then(
 
             function () {
@@ -133,7 +202,7 @@ RJP.ComplaintValidations = {
 
             function (error) {
 
-                // Restore Draft status if saving fails.
+                // Restore Draft status when Save fails
                 statusField.setValue(
                     RJP.ComplaintValidations.DRAFT
                 );
@@ -148,7 +217,7 @@ RJP.ComplaintValidations = {
     }
 };
 
-
+////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /*
 Validation: V04 - Complaint Date Cannot Be in the Future
