@@ -127,9 +127,9 @@ namespace ACRVS.Validations.Complaint
                     new ColumnSet(false);
 
                 duplicateQuery.Criteria.AddCondition(
-                    "description",
-                    ConditionOperator.Contains,
-                    decisionMarker);
+     "description",
+     ConditionOperator.Like,
+     "%" + decisionMarker + "%");
 
                 duplicateQuery.TopCount = 1;
 
