@@ -93,5 +93,15 @@
 
         public const string VoucherValidityDays =
             "VOUCHER_VALIDITY_DAYS";
+       // Complaint Voucher History
+        public const string PriorVoucherCount =
+             "rjp_priorvouchercount";
+
+        public const string HistoryWarning =
+            "rjp_historywarning";
+
+        public const string HistoryCheckedOn =
+            "rjp_historycheckedon";
+
     }
 }

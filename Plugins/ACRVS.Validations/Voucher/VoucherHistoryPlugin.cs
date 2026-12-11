@@ -12,7 +12,7 @@ namespace ACRVS.Validations.Voucher
             IOrganizationService service,
             ITracingService tracingService)
         {
-            // Check whether the Target record is available
+            // Stop if the Target record is missing
             if (!context.InputParameters.Contains("Target") ||
                 !(context.InputParameters["Target"] is Entity))
             {
@@ -23,23 +23,27 @@ namespace ACRVS.Validations.Voucher
                 (Entity)context.InputParameters["Target"];
 
             // Run only for the Complaint table
-            if (complaint.LogicalName != "rjp_complaint")
+            if (complaint.LogicalName != LogicalNames.Complaint)
             {
                 return;
             }
 
             try
             {
-                // Get the Customer lookup from the Complaint
-                Entity complaintRecord = service.Retrieve(
-                    "rjp_complaint",
-                    complaint.Id,
-                    new ColumnSet("rjp_customer"));
+                // Retrieve the Customer from Complaint
+                Entity complaintRecord =
+                    service.Retrieve(
+                        LogicalNames.Complaint,
+                        complaint.Id,
+                        new ColumnSet(
+                            LogicalNames.Customer));
 
                 EntityReference customer =
-                    complaintRecord.GetAttributeValue<EntityReference>(
-                        "rjp_customer");
+                    complaintRecord
+                        .GetAttributeValue<EntityReference>(
+                            LogicalNames.Customer);
 
+                // Stop when Customer is missing
                 if (customer == null)
                 {
                     tracingService.Trace(
@@ -48,27 +52,56 @@ namespace ACRVS.Validations.Voucher
                     return;
                 }
 
-                // Calculate the date for the last 6 months
+                // Create the existing Configuration helper
+                ConfigService configService =
+                    new ConfigService(service);
+
+                // Read the history window from Configuration
+                int historyWindowMonths =
+                    configService.GetIntValue(
+                        ConfigKeys.HistoryWindowMonths);
+
+                // Read the maximum Voucher limit from Configuration
+                int maximumVoucherLimit =
+                    configService.GetIntValue(
+                        ConfigKeys.MaxVouchersInWindow);
+
+                // Validate Configuration values
+                if (historyWindowMonths <= 0)
+                {
+                    throw new InvalidPluginExecutionException(
+                        "HISTORY_WINDOW_MONTHS must be greater than zero.");
+                }
+
+                if (maximumVoucherLimit <= 0)
+                {
+                    throw new InvalidPluginExecutionException(
+                        "MAX_VOUCHERS_IN_WINDOW must be greater than zero.");
+                }
+
+                // Calculate the history start date
                 DateTime historyStartDate =
-                    DateTime.UtcNow.AddMonths(-6);
+                    DateTime.UtcNow.AddMonths(
+                        -historyWindowMonths);
 
                 // Create the Voucher query
                 QueryExpression voucherQuery =
-                    new QueryExpression("rjp_voucher");
+                    new QueryExpression(
+                        LogicalNames.Voucher);
 
-                // We need only the record count
+                // Only Voucher count is required
                 voucherQuery.ColumnSet =
                     new ColumnSet(false);
 
-                // Get Vouchers for the selected Customer
+                // Get Vouchers for the Complaint Customer
                 voucherQuery.Criteria.AddCondition(
-                    "rjp_customer",
+                    LogicalNames.Customer,
                     ConditionOperator.Equal,
                     customer.Id);
 
-                // Get Vouchers issued within the last 6 months
+                // Get Vouchers inside the configured history window
                 voucherQuery.Criteria.AddCondition(
-                    "rjp_issuedate",
+                    LogicalNames.IssueDate,
                     ConditionOperator.OnOrAfter,
                     historyStartDate);
 
@@ -77,36 +110,48 @@ namespace ACRVS.Validations.Voucher
                 const int expired = 911760003;
                 const int cancelled = 911760004;
 
-                // Count Issued, Expired, and Cancelled Vouchers
+                // Include Issued, Expired and Cancelled Vouchers
                 voucherQuery.Criteria.AddCondition(
-                    "rjp_voucherstatus",
+                    LogicalNames.VoucherStatus,
                     ConditionOperator.In,
                     issued,
                     expired,
                     cancelled);
 
+                // Run the Voucher query
                 EntityCollection voucherRecords =
-                    service.RetrieveMultiple(voucherQuery);
+                    service.RetrieveMultiple(
+                        voucherQuery);
 
                 int voucherCount =
                     voucherRecords.Entities.Count;
 
-                // Show warning when count is greater than 2
+                // Compare count with configured maximum limit
                 bool historyWarning =
-                    voucherCount > 2;
+                    voucherCount > maximumVoucherLimit;
 
-                // Update the Complaint fields
-                complaint["rjp_priorvouchercount"] =
+                // Update Complaint history fields
+                complaint[
+                    LogicalNames.PriorVoucherCount] =
                     voucherCount;
 
-                complaint["rjp_historywarning"] =
+                complaint[
+                    LogicalNames.HistoryWarning] =
                     historyWarning;
 
-                complaint["rjp_historycheckedon"] =
+                complaint[
+                    LogicalNames.HistoryCheckedOn] =
                     DateTime.UtcNow;
 
+                // Add useful details to the Plug-in Trace Log
                 tracingService.Trace(
-                    "Voucher history completed. Count: {0}, Warning: {1}",
+                    "Voucher history completed. " +
+                    "Window Months: {0}, " +
+                    "Maximum Limit: {1}, " +
+                    "Voucher Count: {2}, " +
+                    "Warning: {3}",
+                    historyWindowMonths,
+                    maximumVoucherLimit,
                     voucherCount,
                     historyWarning);
             }
@@ -117,7 +162,8 @@ namespace ACRVS.Validations.Voucher
                     ex.ToString());
 
                 throw new InvalidPluginExecutionException(
-                    "Voucher history could not be calculated.",
+                    "Voucher history could not be calculated. " +
+                    ex.Message,
                     ex);
             }
         }
