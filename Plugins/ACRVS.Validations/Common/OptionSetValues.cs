@@ -46,6 +46,7 @@
             public const int SendBack = 3;
             public const int OverrideApprove = 4;
             public const int CancelVoucher = 5;
+            public const int CloseAsSuperseded = 6;
         }
 
         internal static class OverrideSeverity
