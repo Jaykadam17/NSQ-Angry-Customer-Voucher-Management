@@ -95,6 +95,7 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="Common\CompensationUnitService.cs" />
     <Compile Include="Common\ConfigKeys.cs" />
     <Compile Include="Common\ConfigService.cs" />
     <Compile Include="Common\LogicalNames.cs" />
@@ -107,6 +108,7 @@
     <Compile Include="Common\SeverityEngine.cs" />
     <Compile Include="Complaint\ComplaintPostSubmitPlugin.cs" />
     <Compile Include="Complaint\ComplaintSeverityCalculationPlugin.cs" />
+    <Compile Include="Complaint\CustomerSnapshotPlugin.cs" />
     <Compile Include="Complaint\DecisionEmailPlugin.cs" />
     <Compile Include="Decision\DecisionHandlerPlugin.cs" />
     <Compile Include="Decision\VoucherCancellationPlugin.cs" />
