@@ -62,6 +62,15 @@ namespace ACRVS.Validations.Voucher
                 return;
             }
 
+            Entity lowerWithVoucher =
+                new SupersedingComplaintEvaluator(service).FindLowerSeverityWithIssuedVoucher(complaint);
+            if (lowerWithVoucher != null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Complaint " + lowerWithVoucher.GetAttributeValue<string>(LogicalNames.ComplaintNumber) +
+                    " has an issued voucher for the same reservation. Cancel it before approving this complaint.");
+            }
+
             if (vouchers.Find(complaintRef.Id, OptionSetValues.VoucherStatus.Issued) != null)
             {
                 throw new InvalidPluginExecutionException("This complaint already has an issued voucher.");

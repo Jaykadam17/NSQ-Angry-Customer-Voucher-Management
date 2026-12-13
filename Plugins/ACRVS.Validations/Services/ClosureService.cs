@@ -5,10 +5,15 @@ using System;
 
 namespace ACRVS.Validations.Services
 {
+    // V32: close a complaint as Superseded by More Severe Incident.
     internal class ClosureService
     {
         private const int Closed = 911760006;
-        private const string SupersededBy = "rjp_supersededby"; // verify logical name
+        private const string SupersededBy = "rjp_supersededby";
+        private const string SupersedingComplaint = "rjp_supersedingcomplaint";
+        private const string Comments = "rjp_comments"; // verify logical name
+        private const string VoucherLookup = "rjp_voucher";
+        private const string SupervisorTeamName = "RJP Supervisor"; // team that carries the Supervisor role
 
         private readonly IOrganizationService _service;
 
@@ -19,6 +24,19 @@ namespace ACRVS.Validations.Services
 
         public void CloseAsSuperseded(Guid complaintId, Guid supersedingId)
         {
+            Entity current = _service.Retrieve(
+                LogicalNames.Complaint, complaintId,
+                new ColumnSet(LogicalNames.ComplaintStatus, "rjp_closurereason", LogicalNames.ComplaintNumber));
+
+            // Idempotent: already closed for this reason, do nothing and write no second row.
+            OptionSetValue status = current.GetAttributeValue<OptionSetValue>(LogicalNames.ComplaintStatus);
+            OptionSetValue reason = current.GetAttributeValue<OptionSetValue>("rjp_closurereason");
+            if (status != null && status.Value == Closed && reason != null &&
+                reason.Value == OptionSetValues.ClosureReason.SupersededByMoreSevereIncident)
+            {
+                return;
+            }
+
             VoucherService vouchers = new VoucherService(_service);
 
             if (vouchers.Find(complaintId, OptionSetValues.VoucherStatus.Issued) != null)
@@ -41,6 +59,60 @@ namespace ACRVS.Validations.Services
                 new OptionSetValue(OptionSetValues.ClosureReason.SupersededByMoreSevereIncident);
             close[SupersededBy] = new EntityReference(LogicalNames.Complaint, supersedingId);
             _service.Update(close);
+
+            WriteSystemDecision(complaintId, supersedingId, pending);
+            SendSupervisorEmail(complaintId, current, supersedingId);
+        }
+
+        // One email activity to the Supervisor team naming both complaints.
+        // A missing team never blocks the closure.
+        private void SendSupervisorEmail(Guid complaintId, Entity closed, Guid supersedingId)
+        {
+            QueryExpression teamQuery = new QueryExpression("team") { TopCount = 1 };
+            teamQuery.Criteria.AddCondition("name", ConditionOperator.Equal, SupervisorTeamName);
+            EntityCollection teams = _service.RetrieveMultiple(teamQuery);
+            if (teams.Entities.Count == 0) return;
+
+            Entity superseding = _service.Retrieve(
+                LogicalNames.Complaint, supersedingId, new ColumnSet(LogicalNames.ComplaintNumber));
+            string closedNumber = closed.GetAttributeValue<string>(LogicalNames.ComplaintNumber) ?? complaintId.ToString();
+            string higherNumber = superseding.GetAttributeValue<string>(LogicalNames.ComplaintNumber) ?? supersedingId.ToString();
+
+            Entity to = new Entity("activityparty");
+            to["partyid"] = new EntityReference("team", teams.Entities[0].Id);
+
+            Entity email = new Entity("email");
+            email["subject"] = "Complaint " + closedNumber + " closed as Superseded";
+            email["description"] =
+                "Complaint " + closedNumber + " was closed automatically as Superseded by More Severe Incident. " +
+                "Complaint " + higherNumber + " has a higher severity for the same compensation unit.";
+            email["to"] = new Entity[] { to };
+            email["regardingobjectid"] = new EntityReference(LogicalNames.Complaint, complaintId);
+            _service.Create(email);
+        }
+
+        // One system Decision row recording the automatic closure.
+        private void WriteSystemDecision(Guid complaintId, Guid supersedingId, Entity pendingVoucher)
+        {
+            Entity superseding = _service.Retrieve(
+                LogicalNames.Complaint, supersedingId, new ColumnSet(LogicalNames.ComplaintNumber));
+            string number = superseding.GetAttributeValue<string>(LogicalNames.ComplaintNumber)
+                            ?? supersedingId.ToString();
+
+            Entity decision = new Entity(LogicalNames.ComplaintDecision);
+            decision[LogicalNames.ComplaintLookup] = new EntityReference(LogicalNames.Complaint, complaintId);
+            decision[LogicalNames.DecisionType] =
+                new OptionSetValue(OptionSetValues.DecisionType.CloseAsSuperseded);
+            decision[SupersedingComplaint] = new EntityReference(LogicalNames.Complaint, supersedingId);
+            decision[Comments] =
+                "Closed automatically: " + number +
+                " has a higher severity for the same compensation unit.";
+            if (pendingVoucher != null)
+            {
+                decision[VoucherLookup] = new EntityReference(LogicalNames.Voucher, pendingVoucher.Id);
+            }
+
+            _service.Create(decision);
         }
     }
 }

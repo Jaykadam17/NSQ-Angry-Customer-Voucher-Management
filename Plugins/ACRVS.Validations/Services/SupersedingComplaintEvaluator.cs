@@ -2,6 +2,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace ACRVS.Validations.Services
@@ -20,19 +21,43 @@ namespace ACRVS.Validations.Services
         }
 
         // complaint must hold: Id, customer, hotel, reservation number, severity.
-        // Returns the highest-severity candidate, or null.
+        // Returns the highest-severity complaint that supersedes this one, or null.
         public Entity FindCandidate(Entity complaint)
         {
-            EntityReference customer = complaint.GetAttributeValue<EntityReference>(LogicalNames.Customer);
             int own = Severity(complaint);
-            if (customer == null || own == 0) return null;
+            if (own == 0) return null;
+
+            return Related(complaint)
+                .Where(other => Severity(other) > own)
+                .Where(other => IsOpen(other) || HasVoucher(other.Id, OptionSetValues.VoucherStatus.Issued))
+                .OrderByDescending(Severity)
+                .FirstOrDefault();
+        }
+
+        // BRD 5.3.3: a lower-severity complaint in the same unit that still holds an
+        // Issued voucher must have it cancelled before this complaint is compensated.
+        public Entity FindLowerSeverityWithIssuedVoucher(Entity complaint)
+        {
+            int own = Severity(complaint);
+            if (own == 0) return null;
+
+            return Related(complaint)
+                .Where(other => Severity(other) < own)
+                .FirstOrDefault(other => HasVoucher(other.Id, OptionSetValues.VoucherStatus.Issued));
+        }
+
+        // Same customer and compensation unit, not Draft, not this complaint, not Duplicate.
+        private IEnumerable<Entity> Related(Entity complaint)
+        {
+            EntityReference customer = complaint.GetAttributeValue<EntityReference>(LogicalNames.Customer);
+            if (customer == null) return Enumerable.Empty<Entity>();
 
             QueryExpression query = new QueryExpression(LogicalNames.Complaint)
             {
                 ColumnSet = new ColumnSet(
                     "rjp_hotel", "rjp_reservationnumber", "rjp_closurereason",
-                    LogicalNames.ComplaintStatus, LogicalNames.EffectiveSeverity,
-                    LogicalNames.CalculatedSeverity)
+                    LogicalNames.ComplaintNumber, LogicalNames.ComplaintStatus,
+                    LogicalNames.EffectiveSeverity, LogicalNames.CalculatedSeverity)
             };
             query.Criteria.AddCondition(LogicalNames.Customer, ConditionOperator.Equal, customer.Id);
             query.Criteria.AddCondition("rjp_complaintid", ConditionOperator.NotEqual, complaint.Id);
@@ -44,10 +69,7 @@ namespace ACRVS.Validations.Services
                              && SameText(other, complaint, "rjp_reservationnumber"))
                 .Where(other => other.GetAttributeValue<OptionSetValue>("rjp_closurereason")?.Value
                                 != OptionSetValues.ClosureReason.Duplicate)
-                .Where(other => Severity(other) > own)
-                .Where(other => IsOpen(other) || HasVoucher(other.Id, OptionSetValues.VoucherStatus.Issued))
-                .OrderByDescending(Severity)
-                .FirstOrDefault();
+                .ToList();
         }
 
         private bool HasVoucher(Guid complaintId, int status)

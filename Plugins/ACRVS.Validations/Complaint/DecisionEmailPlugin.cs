@@ -36,10 +36,7 @@ namespace ACRVS.Validations.Complaint
 
             try
             {
-                /*
-                 * PostOperation me complete Decision retrieve karte hain.
-                 * Isse final Decision Type aur Complaint lookup mil jayenge.
-                 */
+               
                 Entity decision = service.Retrieve(
                     "rjp_complaintdecision",
                     target.Id,
