@@ -2,27 +2,32 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using ACRVS.Validations.Common;
+using ACRVS.Validations.Services;
 
 namespace ACRVS.Validations.Complaint
 {
     /*
      * Plug-in: ComplaintPostSubmitPlugin
-     * Validation: Complaint Post-Submission Processing
      *
      * Purpose:
-     * Processes a Complaint after Draft to Submitted.
+     * Processes initial Complaint submission and resubmission.
      *
-     * Minor Severity:
-     * Close Complaint with Not Eligible reason.
+     * Initial Submission:
+     * Minor -> Closed (Not Eligible)
+     * Superseded -> Closed (Superseded)
+     * Eligible -> Under Review + Pending Approval Voucher
      *
-     * Moderate, Major or Critical:
-     * Move Complaint to Under Review.
+     * Resubmission:
+     * Re-evaluates severity and superseding conditions.
+     * Reuses the existing Pending Approval Voucher.
+     * Rejects an existing Pending Voucher if severity becomes Minor.
      */
     public class ComplaintPostSubmitPlugin : PluginBase
     {
         private const int Draft = 911760000;
         private const int Submitted = 911760001;
         private const int UnderReview = 911760002;
+        private const int InfoRequested = 911760003;
         private const int Closed = 911760006;
 
         protected override void ExecutePlugin(
@@ -33,26 +38,17 @@ namespace ACRVS.Validations.Complaint
             tracingService.Trace(
                 "ComplaintPostSubmitPlugin: Execution started.");
 
-            // Get the Complaint being updated.
             Entity target =
                 PluginHelpers.GetTargetEntity(context);
 
-            if (target == null)
+            if (target == null ||
+                !target.Contains(LogicalNames.ComplaintStatus))
             {
                 tracingService.Trace(
-                    "ComplaintPostSubmitPlugin: Target missing.");
+                    "ComplaintPostSubmitPlugin: Status not present in Target.");
                 return;
             }
 
-            // Run only when Complaint Status is updated.
-            if (!target.Contains("rjp_complaintstatus"))
-            {
-                tracingService.Trace(
-                    "ComplaintPostSubmitPlugin: Status not updated.");
-                return;
-            }
-
-            // Get previous Complaint Status.
             Entity preImage =
                 PluginHelpers.GetPreImage(context, "PreImage");
 
@@ -64,64 +60,114 @@ namespace ACRVS.Validations.Complaint
 
             OptionSetValue oldStatus =
                 preImage.GetAttributeValue<OptionSetValue>(
-                    "rjp_complaintstatus");
+                    LogicalNames.ComplaintStatus);
 
             OptionSetValue newStatus =
                 target.GetAttributeValue<OptionSetValue>(
-                    "rjp_complaintstatus");
+                    LogicalNames.ComplaintStatus);
 
             if (oldStatus == null || newStatus == null)
             {
-                tracingService.Trace(
-                    "ComplaintPostSubmitPlugin: Status value missing.");
                 return;
             }
 
-            // Process only Draft to Submitted.
-            if (oldStatus.Value != Draft ||
-                newStatus.Value != Submitted)
+            // Identify initial submission and resubmission.
+            bool isInitialSubmit =
+                oldStatus.Value == Draft &&
+                newStatus.Value == Submitted;
+
+            bool isResubmit =
+                oldStatus.Value == InfoRequested &&
+                newStatus.Value == UnderReview;
+
+            if (!isInitialSubmit && !isResubmit)
             {
                 tracingService.Trace(
-                    "ComplaintPostSubmitPlugin: Not a Draft to Submitted transition.");
+                    "ComplaintPostSubmitPlugin: Not a submission or resubmission transition.");
                 return;
             }
 
             tracingService.Trace(
-                "ComplaintPostSubmitPlugin: Complaint submission detected.");
+                "ComplaintPostSubmitPlugin: {0} detected.",
+                isInitialSubmit ? "Initial submission" : "Resubmission");
 
-            // Retrieve the saved calculated severity.
+            // Retrieve the latest Complaint information.
             Entity complaint = service.Retrieve(
                 LogicalNames.Complaint,
                 context.PrimaryEntityId,
-                new ColumnSet(LogicalNames.CalculatedSeverity));
+                new ColumnSet(
+                    LogicalNames.Customer,
+                    LogicalNames.CalculatedSeverity,
+                    LogicalNames.EffectiveSeverity,
+                    LogicalNames.ReviewStartedOn,
+                    "rjp_hotel",
+                    "rjp_reservationnumber"
+                ));
 
-            OptionSetValue severity =
+            OptionSetValue calculatedSeverity =
                 complaint.GetAttributeValue<OptionSetValue>(
                     LogicalNames.CalculatedSeverity);
 
-            if (severity == null)
+            if (calculatedSeverity == null)
             {
                 throw new InvalidPluginExecutionException(
-                    "Calculated Severity is missing on the Complaint.");
+                    "Calculated Severity is missing.");
             }
 
             tracingService.Trace(
                 "ComplaintPostSubmitPlugin: Calculated Severity = {0}",
-                severity.Value);
+                calculatedSeverity.Value);
 
-            // Prepare Complaint status update.
+            // Prepare Complaint update.
             Entity complaintUpdate =
                 new Entity(
                     LogicalNames.Complaint,
                     context.PrimaryEntityId);
 
-            // Minor severity is not eligible.
-            if (severity.Value == OptionSetValues.Severity.Minor)
+            // Scenario 1: Minor severity.
+            if (calculatedSeverity.Value ==
+                OptionSetValues.Severity.Minor)
             {
                 tracingService.Trace(
                     "ComplaintPostSubmitPlugin: Minor severity detected.");
 
-                complaintUpdate["rjp_complaintstatus"] =
+                // Check for an existing Pending Approval Voucher.
+                VoucherService voucherService =
+                    new VoucherService(service, tracingService);
+
+                Entity pendingVoucher =
+                    voucherService.Find(
+                        context.PrimaryEntityId,
+                        OptionSetValues.VoucherStatus.PendingApproval);
+
+                if (pendingVoucher != null)
+                {
+                    tracingService.Trace(
+                        "ComplaintPostSubmitPlugin: Existing Pending Approval Voucher found.");
+
+                    // Reject the existing Pending Approval Voucher.
+                    Entity voucherUpdate =
+                        new Entity(
+                            LogicalNames.Voucher,
+                            pendingVoucher.Id);
+
+                    voucherUpdate[LogicalNames.VoucherStatus] =
+                        new OptionSetValue(
+                            OptionSetValues.VoucherStatus.Rejected);
+
+                    service.Update(voucherUpdate);
+
+                    tracingService.Trace(
+                        "ComplaintPostSubmitPlugin: Pending Approval Voucher rejected.");
+                }
+                else
+                {
+                    tracingService.Trace(
+                        "ComplaintPostSubmitPlugin: No Pending Approval Voucher found.");
+                }
+
+                // Close Complaint as Not Eligible.
+                complaintUpdate[LogicalNames.ComplaintStatus] =
                     new OptionSetValue(Closed);
 
                 complaintUpdate["rjp_closurereason"] =
@@ -131,29 +177,108 @@ namespace ACRVS.Validations.Complaint
                 service.Update(complaintUpdate);
 
                 tracingService.Trace(
-                    "ComplaintPostSubmitPlugin: Complaint closed as Not Eligible.");
+                    "ComplaintPostSubmitPlugin: Closed as Not Eligible.");
+
+                return;
             }
-            else if (
-                severity.Value == OptionSetValues.Severity.Moderate ||
-                severity.Value == OptionSetValues.Severity.Major ||
-                severity.Value == OptionSetValues.Severity.Critical)
-            {
-                tracingService.Trace(
-                    "ComplaintPostSubmitPlugin: Eligible severity detected.");
 
-                complaintUpdate["rjp_complaintstatus"] =
-                    new OptionSetValue(UnderReview);
-
-                service.Update(complaintUpdate);
-
-                tracingService.Trace(
-                    "ComplaintPostSubmitPlugin: Complaint moved to Under Review.");
-            }
-            else
+            // Validate eligible severity.
+            if (calculatedSeverity.Value !=
+                    OptionSetValues.Severity.Moderate &&
+                calculatedSeverity.Value !=
+                    OptionSetValues.Severity.Major &&
+                calculatedSeverity.Value !=
+                    OptionSetValues.Severity.Critical)
             {
                 throw new InvalidPluginExecutionException(
                     "Invalid Calculated Severity value.");
             }
+
+            // Scenario 2: Re-evaluate superseding Complaints.
+            tracingService.Trace(
+                "ComplaintPostSubmitPlugin: Checking superseding Complaints.");
+
+            SupersedingComplaintEvaluator evaluator =
+                new SupersedingComplaintEvaluator(service);
+
+            Entity candidate =
+                evaluator.FindCandidate(complaint);
+
+            if (candidate != null)
+            {
+                tracingService.Trace(
+                    "ComplaintPostSubmitPlugin: Superseding candidate found.");
+
+                ClosureService closureService =
+                    new ClosureService(service);
+
+                closureService.CloseAsSuperseded(
+                    context.PrimaryEntityId,
+                    candidate.Id);
+
+                tracingService.Trace(
+                    "ComplaintPostSubmitPlugin: Closed as Superseded.");
+
+                return;
+            }
+
+            tracingService.Trace(
+                "ComplaintPostSubmitPlugin: No superseding candidate found.");
+
+            // Scenario 3: Eligible Complaint.
+            EntityReference customer =
+                complaint.GetAttributeValue<EntityReference>(
+                    LogicalNames.Customer);
+
+            if (customer == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Customer is required for Pending Approval Voucher.");
+            }
+
+            // Initial submission requires status transition.
+            // Resubmit button has already requested Under Review.
+            if (isInitialSubmit)
+            {
+                complaintUpdate[LogicalNames.ComplaintStatus] =
+                    new OptionSetValue(UnderReview);
+            }
+
+            // Preserve the original Review Started On timestamp.
+            DateTime? reviewStartedOn =
+                complaint.GetAttributeValue<DateTime?>(
+                    LogicalNames.ReviewStartedOn);
+
+            if (!reviewStartedOn.HasValue)
+            {
+                complaintUpdate[LogicalNames.ReviewStartedOn] =
+                    DateTime.UtcNow;
+
+                tracingService.Trace(
+                    "ComplaintPostSubmitPlugin: Review Started On assigned.");
+            }
+
+            // Update only when values need to be changed.
+            if (complaintUpdate.Attributes.Count > 0)
+            {
+                service.Update(complaintUpdate);
+            }
+
+            tracingService.Trace(
+                "ComplaintPostSubmitPlugin: Complaint ready for review.");
+
+            // Ensure Pending Approval Voucher exists.
+            VoucherService voucherServiceForReview =
+                new VoucherService(service, tracingService);
+
+            Guid voucherId =
+                voucherServiceForReview.EnsurePending(
+                    context.PrimaryEntityId,
+                    customer);
+
+            tracingService.Trace(
+                "ComplaintPostSubmitPlugin: Voucher ensured. ID: {0}",
+                voucherId);
 
             tracingService.Trace(
                 "ComplaintPostSubmitPlugin: Execution completed successfully.");
