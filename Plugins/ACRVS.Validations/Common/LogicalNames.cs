@@ -5,6 +5,9 @@
         public const string Complaint = "rjp_complaint";
         public const string Task = "task";
 
+        
+        public const string ReviewStartedOn = "rjp_reviewstartedon";
+
         public const string Satisfaction = "rjp_satisfaction";
 
         public const string RegardingObjectId = "regardingobjectid";
