@@ -2,13 +2,14 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using System;
+using System.Linq;
 
 namespace ACRVS.Validations.Services
 {
     // V32: close a complaint as Superseded by More Severe Incident.
     internal class ClosureService
     {
-        private const int Closed = 911760006;
+        private const int Closed = OptionSetValues.ComplaintStatus.Closed;
         private const string SupersededBy = "rjp_supersededby";
         private const string SupersedingComplaint = "rjp_supersedingcomplaint";
         private const string Comments = "rjp_comments"; // verify logical name
@@ -22,7 +23,7 @@ namespace ACRVS.Validations.Services
             _service = service;
         }
 
-        public void CloseAsSuperseded(Guid complaintId, Guid supersedingId)
+        public void CloseAsSuperseded(Guid complaintId, Guid supersedingId, bool writeDecisionRow = true)
         {
             Entity current = _service.Retrieve(
                 LogicalNames.Complaint, complaintId,
@@ -60,7 +61,10 @@ namespace ACRVS.Validations.Services
             close[SupersededBy] = new EntityReference(LogicalNames.Complaint, supersedingId);
             _service.Update(close);
 
-            WriteSystemDecision(complaintId, supersedingId, pending);
+            if (writeDecisionRow)
+            {
+                WriteSystemDecision(complaintId, supersedingId, pending);
+            }
             SendSupervisorEmail(complaintId, current, supersedingId);
         }
 
@@ -68,25 +72,40 @@ namespace ACRVS.Validations.Services
         // A missing team never blocks the closure.
         private void SendSupervisorEmail(Guid complaintId, Entity closed, Guid supersedingId)
         {
+            // A team is not a reliable email recipient, so address its members.
             QueryExpression teamQuery = new QueryExpression("team") { TopCount = 1 };
             teamQuery.Criteria.AddCondition("name", ConditionOperator.Equal, SupervisorTeamName);
             EntityCollection teams = _service.RetrieveMultiple(teamQuery);
             if (teams.Entities.Count == 0) return;
+
+            QueryExpression memberQuery = new QueryExpression("teammembership")
+            {
+                ColumnSet = new ColumnSet("systemuserid")
+            };
+            memberQuery.Criteria.AddCondition("teamid", ConditionOperator.Equal, teams.Entities[0].Id);
+            EntityCollection members = _service.RetrieveMultiple(memberQuery);
+            if (members.Entities.Count == 0) return;
 
             Entity superseding = _service.Retrieve(
                 LogicalNames.Complaint, supersedingId, new ColumnSet(LogicalNames.ComplaintNumber));
             string closedNumber = closed.GetAttributeValue<string>(LogicalNames.ComplaintNumber) ?? complaintId.ToString();
             string higherNumber = superseding.GetAttributeValue<string>(LogicalNames.ComplaintNumber) ?? supersedingId.ToString();
 
-            Entity to = new Entity("activityparty");
-            to["partyid"] = new EntityReference("team", teams.Entities[0].Id);
+            Entity[] recipients = members.Entities
+                .Select(m =>
+                {
+                    Entity party = new Entity("activityparty");
+                    party["partyid"] = new EntityReference("systemuser", m.GetAttributeValue<Guid>("systemuserid"));
+                    return party;
+                })
+                .ToArray();
 
             Entity email = new Entity("email");
             email["subject"] = "Complaint " + closedNumber + " closed as Superseded";
             email["description"] =
                 "Complaint " + closedNumber + " was closed automatically as Superseded by More Severe Incident. " +
                 "Complaint " + higherNumber + " has a higher severity for the same compensation unit.";
-            email["to"] = new Entity[] { to };
+            email["to"] = recipients;
             email["regardingobjectid"] = new EntityReference(LogicalNames.Complaint, complaintId);
             _service.Create(email);
         }
