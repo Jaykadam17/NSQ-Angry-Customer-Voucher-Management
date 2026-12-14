@@ -2,6 +2,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using ACRVS.Validations.Common;
+using ACRVS.Validations.Services;
 
 namespace ACRVS.Validations.Voucher
 {
@@ -12,160 +13,103 @@ namespace ACRVS.Validations.Voucher
             IOrganizationService service,
             ITracingService tracingService)
         {
-            // Stop if the Target record is missing
-            if (!context.InputParameters.Contains("Target") ||
-                !(context.InputParameters["Target"] is Entity))
+            if (context.Depth > 1)
+            {
+                tracingService.Trace(
+                    "VoucherHistoryPlugin skipped: Depth exceeded 1.");
+                return;
+            }
+
+            if (context.MessageName != "Update" ||
+                context.Stage != 20 ||
+                context.PrimaryEntityName != LogicalNames.Complaint)
             {
                 return;
             }
 
-            Entity complaint =
-                (Entity)context.InputParameters["Target"];
+            Entity target =
+                PluginHelpers.GetTargetEntity(context);
 
-            // Run only for the Complaint table
-            if (complaint.LogicalName != LogicalNames.Complaint)
+            if (target == null ||
+                !target.Contains(LogicalNames.ComplaintStatus))
             {
                 return;
             }
 
-            try
+            Entity preImage =
+                PluginHelpers.GetPreImage(context, "PreImage");
+
+            if (preImage == null)
             {
-                // Retrieve the Customer from Complaint
-                Entity complaintRecord =
-                    service.Retrieve(
-                        LogicalNames.Complaint,
-                        complaint.Id,
-                        new ColumnSet(
-                            LogicalNames.Customer));
-
-                EntityReference customer =
-                    complaintRecord
-                        .GetAttributeValue<EntityReference>(
-                            LogicalNames.Customer);
-
-                // Stop when Customer is missing
-                if (customer == null)
-                {
-                    tracingService.Trace(
-                        "Customer was not found on the Complaint.");
-
-                    return;
-                }
-
-                // Create the existing Configuration helper
-                ConfigService configService =
-                    new ConfigService(service);
-
-                // Read the history window from Configuration
-                int historyWindowMonths =
-                    configService.GetIntValue(
-                        ConfigKeys.HistoryWindowMonths);
-
-                // Read the maximum Voucher limit from Configuration
-                int maximumVoucherLimit =
-                    configService.GetIntValue(
-                        ConfigKeys.MaxVouchersInWindow);
-
-                // Validate Configuration values
-                if (historyWindowMonths <= 0)
-                {
-                    throw new InvalidPluginExecutionException(
-                        "HISTORY_WINDOW_MONTHS must be greater than zero.");
-                }
-
-                if (maximumVoucherLimit <= 0)
-                {
-                    throw new InvalidPluginExecutionException(
-                        "MAX_VOUCHERS_IN_WINDOW must be greater than zero.");
-                }
-
-                // Calculate the history start date
-                DateTime historyStartDate =
-                    DateTime.UtcNow.AddMonths(
-                        -historyWindowMonths);
-
-                // Create the Voucher query
-                QueryExpression voucherQuery =
-                    new QueryExpression(
-                        LogicalNames.Voucher);
-
-                // Only Voucher count is required
-                voucherQuery.ColumnSet =
-                    new ColumnSet(false);
-
-                // Get Vouchers for the Complaint Customer
-                voucherQuery.Criteria.AddCondition(
-                    LogicalNames.Customer,
-                    ConditionOperator.Equal,
-                    customer.Id);
-
-                // Get Vouchers inside the configured history window
-                voucherQuery.Criteria.AddCondition(
-                    LogicalNames.IssueDate,
-                    ConditionOperator.OnOrAfter,
-                    historyStartDate);
-
-                // Voucher Status Choice values
-                const int issued = 911760002;
-                const int expired = 911760003;
-                const int cancelled = 911760004;
-
-                // Include Issued, Expired and Cancelled Vouchers
-                voucherQuery.Criteria.AddCondition(
-                    LogicalNames.VoucherStatus,
-                    ConditionOperator.In,
-                    issued,
-                    expired,
-                    cancelled);
-
-                // Run the Voucher query
-                EntityCollection voucherRecords =
-                    service.RetrieveMultiple(
-                        voucherQuery);
-
-                int voucherCount =
-                    voucherRecords.Entities.Count;
-
-                // Compare count with configured maximum limit
-                bool historyWarning =
-                    voucherCount > maximumVoucherLimit;
-
-                // Update Complaint history fields
-                complaint[
-                    LogicalNames.PriorVoucherCount] =
-                    voucherCount;
-
-                complaint[
-                    LogicalNames.HistoryWarning] =
-                    historyWarning;
-
-                complaint[
-                    LogicalNames.HistoryCheckedOn] =
-                    DateTime.UtcNow;
-
-                // Add useful details to the Plug-in Trace Log
-                tracingService.Trace(
-                    "Voucher history completed. " +
-                    "Window Months: {0}, " +
-                    "Maximum Limit: {1}, " +
-                    "Voucher Count: {2}, " +
-                    "Warning: {3}",
-                    historyWindowMonths,
-                    maximumVoucherLimit,
-                    voucherCount,
-                    historyWarning);
-            }
-            catch (Exception ex)
-            {
-                tracingService.Trace(
-                    "Voucher history error: {0}",
-                    ex.ToString());
-
                 throw new InvalidPluginExecutionException(
-                    "Voucher history could not be calculated. " +
-                    ex.Message,
-                    ex);
+                    "VoucherHistoryPlugin PreImage is missing.");
             }
+
+            OptionSetValue oldStatus =
+                preImage.GetAttributeValue<OptionSetValue>(
+                    LogicalNames.ComplaintStatus);
+
+            OptionSetValue newStatus =
+                target.GetAttributeValue<OptionSetValue>(
+                    LogicalNames.ComplaintStatus);
+
+            if (oldStatus == null || newStatus == null)
+            {
+                return;
+            }
+
+            bool initialSubmit =
+                oldStatus.Value == OptionSetValues.ComplaintStatus.Draft &&
+                newStatus.Value == OptionSetValues.ComplaintStatus.Submitted;
+
+            bool resubmit =
+                oldStatus.Value == OptionSetValues.ComplaintStatus.InfoRequested &&
+                newStatus.Value == OptionSetValues.ComplaintStatus.UnderReview;
+
+            if (!initialSubmit && !resubmit)
+            {
+                return;
+            }
+
+            // Retrieve the linked Customer.
+            Entity complaint = service.Retrieve(
+                LogicalNames.Complaint,
+                target.Id,
+                new ColumnSet(LogicalNames.Customer));
+
+            EntityReference customer =
+                complaint.GetAttributeValue<EntityReference>(
+                    LogicalNames.Customer);
+
+            if (customer == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Customer is required for voucher history.");
+            }
+
+            // Calculate the current voucher history.
+            VoucherHistoryService historyService =
+                new VoucherHistoryService(
+                    service,
+                    tracingService);
+
+            VoucherHistoryResult history =
+                historyService.Calculate(customer.Id);
+
+            // Save calculated values in the current operation.
+            target[LogicalNames.PriorVoucherCount] =
+                history.VoucherCount;
+
+            target[LogicalNames.HistoryWarning] =
+                history.HistoryWarning;
+
+            target[LogicalNames.HistoryCheckedOn] =
+                history.CheckedOn;
+
+            tracingService.Trace(
+                "VoucherHistoryPlugin completed. Count={0}, Warning={1}",
+                history.VoucherCount,
+                history.HistoryWarning);
         }
     }
 }

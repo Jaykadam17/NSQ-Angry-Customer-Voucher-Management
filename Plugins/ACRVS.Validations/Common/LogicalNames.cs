@@ -111,6 +111,32 @@
 
         public const string Hotel =
             "rjp_hotel";
+        public const string IssuedBy =
+            "rjp_issuedbyid";
+        public const string IssuedOn =
+             "rjp_issuedon";
+        public const string IssuanceError = 
+            "rjp_issuanceerror";
 
+        public const string Comments =
+            "rjp_comments";
+
+        public const string NewSeverityField = 
+            "rjp_newseverity";
+        public const string OverriddenSeverityField =
+            "rjp_overriddenseverity";
+        public const string OverrideReasonField =
+            "rjp_overridereason";
+
+        // Complaint history
+        public const string PriorComplaintCount =
+            "rjp_priorcomplaintcount";
+
+        // Complaint Decision snapshots
+        public const string PreviousSeverity =
+            "rjp_originalseverity";
+
+        public const string ReviewHours =
+            "rjp_reviewhours";
     }
 }
