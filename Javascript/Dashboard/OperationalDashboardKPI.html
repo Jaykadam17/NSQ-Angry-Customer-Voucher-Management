@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>ACRVS Operational KPI Summary</title>
+
+    <!-- Load Dataverse Global Context -->
+    <script src="ClientGlobalContext.js.aspx"
+            type="text/javascript"></script>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 15px;
+            font-family: "Segoe UI", Arial, sans-serif;
+            background-color: #f8fafc;
+        }
+
+        h2 {
+            margin: 0 0 15px;
+            font-size: 18px;
+            color: #243247;
+        }
+
+        .kpi-container {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .kpi-card {
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            text-align: center;
+        }
+
+        .kpi-title {
+            font-size: 12px;
+            color: #64748b;
+            margin-bottom: 8px;
+        }
+
+        .kpi-value {
+            font-size: 26px;
+            font-weight: 600;
+            color: #1d4ed8;
+            overflow-wrap: anywhere;
+        }
+
+        .kpi-card:last-child {
+            grid-column: 1 / -1;
+        }
+
+        .refresh-button {
+            margin-top: 15px;
+            padding: 8px 16px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        .refresh-button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        #message {
+            margin-top: 10px;
+            font-size: 12px;
+            color: #475569;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2>Operational KPI Summary</h2>
+
+    <div class="kpi-container">
+
+        <div class="kpi-card">
+            <div class="kpi-title">Total Complaints</div>
+            <div class="kpi-value" id="totalComplaints">...</div>
+        </div>
+
+        <div class="kpi-card">
+            <div class="kpi-title">Approved Complaints</div>
+            <div class="kpi-value" id="approvedComplaints">...</div>
+        </div>
+
+        <div class="kpi-card">
+            <div class="kpi-title">Rejected Complaints</div>
+            <div class="kpi-value" id="rejectedComplaints">...</div>
+        </div>
+
+        <div class="kpi-card">
+            <div class="kpi-title">Issued Vouchers</div>
+            <div class="kpi-value" id="issuedVouchers">...</div>
+        </div>
+
+        <div class="kpi-card">
+            <div class="kpi-title">Total Issued Voucher Value</div>
+            <div class="kpi-value" id="totalIssuedValue">...</div>
+        </div>
+
+    </div>
+
+    <button type="button"
+            class="refresh-button"
+            id="refreshButton">
+        Refresh KPIs
+    </button>
+
+    <div id="message" role="status" aria-live="polite"></div>
+
+    <script>
+
+        // Retrieve aggregate results from Dataverse.
+        async function retrieveAggregate(table, fetchXml) {
+
+            if (typeof GetGlobalContext !== "function") {
+                throw new Error(
+                    "Dataverse Global Context is unavailable."
+                );
+            }
+
+            var clientUrl =
+                GetGlobalContext().getClientUrl();
+
+            var url =
+                clientUrl +
+                "/api/data/v9.2/" +
+                table +
+                "?fetchXml=" +
+                encodeURIComponent(fetchXml);
+
+            var response = await fetch(url, {
+                method: "GET",
+                credentials: "same-origin",
+                headers: {
+                    "Accept": "application/json",
+                    "OData-Version": "4.0",
+                    "OData-MaxVersion": "4.0",
+                    "Prefer":
+                        'odata.include-annotations="OData.Community.Display.V1.FormattedValue"'
+                }
+            });
+
+            if (!response.ok) {
+
+                var errorDetails =
+                    await response.text();
+
+                throw new Error(
+                    "Dataverse request failed. " +
+                    "Table: " + table +
+                    ", Status: " + response.status +
+                    ", Details: " + errorDetails
+                );
+            }
+
+            var data = await response.json();
+
+            return data.value && data.value.length > 0
+                ? data.value[0]
+                : {};
+        }
+
+
+        // Format count values.
+        function formatCount(value) {
+
+            return Number(value || 0)
+                .toLocaleString("en-IN");
+        }
+
+
+        // Load an individual KPI.
+        async function loadKpi(
+            id,
+            table,
+            query,
+            alias,
+            isAmount
+        ) {
+
+            var element =
+                document.getElementById(id);
+
+            element.textContent = "...";
+
+            try {
+
+                var result =
+                    await retrieveAggregate(table, query);
+
+                var value = result[alias];
+
+                if (isAmount) {
+
+                    var formatted =
+                        result[
+                            alias +
+                            "@OData.Community.Display.V1.FormattedValue"
+                        ];
+
+                    element.textContent =
+                        formatted ||
+                        Number(value || 0).toLocaleString(
+                            "en-IN",
+                            {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2
+                            }
+                        );
+
+                } else {
+
+                    element.textContent =
+                        formatCount(value);
+                }
+
+                return true;
+
+            } catch (error) {
+
+                console.error(
+                    "KPI loading failed: " + id,
+                    error
+                );
+
+                element.textContent = "Unavailable";
+
+                return false;
+            }
+        }
+
+
+        // Load all five RP-01 KPIs.
+        async function loadKPIs() {
+
+            var button =
+                document.getElementById("refreshButton");
+
+            var message =
+                document.getElementById("message");
+
+            button.disabled = true;
+
+            message.textContent =
+                "Loading KPIs...";
+
+
+            // KPI 1: Total Complaints
+            var totalComplaintsQuery = `
+                <fetch aggregate="true">
+                    <entity name="rjp_complaint">
+                        <attribute
+                            name="rjp_complaintnumber"
+                            alias="total"
+                            aggregate="count"/>
+                    </entity>
+                </fetch>`;
+
+
+            // KPI 2: Approved Complaints
+            var approvedQuery = `
+                <fetch aggregate="true">
+                    <entity name="rjp_complaint">
+                        <attribute
+                            name="rjp_complaintnumber"
+                            alias="total"
+                            aggregate="count"/>
+
+                        <filter>
+                            <condition
+                                attribute="rjp_approvaldecision"
+                                operator="eq"
+                                value="911760001"/>
+                        </filter>
+                    </entity>
+                </fetch>`;
+
+
+            // KPI 3: Rejected Complaints
+            var rejectedQuery = `
+                <fetch aggregate="true">
+                    <entity name="rjp_complaint">
+                        <attribute
+                            name="rjp_complaintnumber"
+                            alias="total"
+                            aggregate="count"/>
+
+                        <filter>
+                            <condition
+                                attribute="rjp_approvaldecision"
+                                operator="eq"
+                                value="911760002"/>
+                        </filter>
+                    </entity>
+                </fetch>`;
+
+
+            // KPI 4: Issued Vouchers
+            var issuedQuery = `
+                <fetch aggregate="true">
+                    <entity name="rjp_voucher">
+                        <attribute
+                            name="rjp_voucherrequestnumber"
+                            alias="total"
+                            aggregate="count"/>
+
+                        <filter>
+                            <condition
+                                attribute="rjp_voucherstatus"
+                                operator="eq"
+                                value="911760002"/>
+                        </filter>
+                    </entity>
+                </fetch>`;
+
+
+            // KPI 5: Total Issued Voucher Value
+            var issuedValueQuery = `
+                <fetch aggregate="true">
+                    <entity name="rjp_voucher">
+                        <attribute
+                            name="rjp_voucheramount"
+                            alias="total"
+                            aggregate="sum"/>
+
+                        <filter>
+                            <condition
+                                attribute="rjp_voucherstatus"
+                                operator="eq"
+                                value="911760002"/>
+                        </filter>
+                    </entity>
+                </fetch>`;
+
+
+            var results = await Promise.all([
+
+                loadKpi(
+                    "totalComplaints",
+                    "rjp_complaints",
+                    totalComplaintsQuery,
+                    "total",
+                    false
+                ),
+
+                loadKpi(
+                    "approvedComplaints",
+                    "rjp_complaints",
+                    approvedQuery,
+                    "total",
+                    false
+                ),
+
+                loadKpi(
+                    "rejectedComplaints",
+                    "rjp_complaints",
+                    rejectedQuery,
+                    "total",
+                    false
+                ),
+
+                loadKpi(
+                    "issuedVouchers",
+                    "rjp_vouchers",
+                    issuedQuery,
+                    "total",
+                    false
+                ),
+
+                loadKpi(
+                    "totalIssuedValue",
+                    "rjp_vouchers",
+                    issuedValueQuery,
+                    "total",
+                    true
+                )
+            ]);
+
+
+            var successful =
+                results.filter(Boolean).length;
+
+            message.textContent =
+                successful === 5
+                    ? "All KPIs updated successfully."
+                    : successful +
+                      " of 5 KPIs loaded. Check browser console for details.";
+
+            button.disabled = false;
+        }
+
+
+        // Refresh button
+        document.getElementById("refreshButton")
+            .addEventListener("click", loadKPIs);
+
+
+        // Initial KPI loading
+        document.addEventListener(
+            "DOMContentLoaded",
+            loadKPIs
+        );
+
+    </script>
+
+</body>
+</html>
