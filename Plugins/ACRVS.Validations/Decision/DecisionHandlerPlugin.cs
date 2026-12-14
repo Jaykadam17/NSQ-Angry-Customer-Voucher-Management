@@ -153,9 +153,25 @@ namespace ACRVS.Validations.Complaint
                             tracingService);
                         break;
 
+                    case OptionSetValues.DecisionType.CloseAsSuperseded:
+                        CloseAsSupersededComplaint(
+                            complaint,
+                            decision,
+                            service,
+                            tracingService);
+                        break;
+
                     case OptionSetValues.DecisionType.OverrideApprove:
 
                         OverrideSeverity(
+                            complaint,
+                            decision,
+                            service,
+                            tracingService);
+                        break;
+
+                    case OptionSetValues.DecisionType.CloseAsOther:
+                        CloseAsOtherComplaint(
                             complaint,
                             decision,
                             service,
@@ -204,7 +220,7 @@ namespace ACRVS.Validations.Complaint
         {
             ValidateUnderReview(complaint);
 
-            // Recheck superseding complaints.
+            // Recheck superseding complaints (CM-08, assumption A15).
             SupersedingComplaintEvaluator evaluator =
                 new SupersedingComplaintEvaluator(service);
 
@@ -213,9 +229,59 @@ namespace ACRVS.Validations.Complaint
 
             if (candidate != null)
             {
+                // Convert this Approve into Close as Superseded.
+                string candidateNumber =
+                    candidate.GetAttributeValue<string>(
+                        LogicalNames.ComplaintNumber);
+
+                string automaticComment =
+                    "Approve converted: " + candidateNumber +
+                    " has a higher severity for the same compensation unit.";
+
+                string existingComments =
+                    decision.GetAttributeValue<string>(
+                        LogicalNames.Comments);
+
+                decision[LogicalNames.DecisionType] =
+                    new OptionSetValue(
+                        OptionSetValues.DecisionType.CloseAsSuperseded);
+
+                decision["rjp_supersedingcomplaint"] =
+                    new EntityReference(
+                        LogicalNames.Complaint,
+                        candidate.Id);
+
+                decision[LogicalNames.Comments] =
+                    string.IsNullOrWhiteSpace(existingComments)
+                        ? automaticComment
+                        : existingComments.Trim() + " (" + automaticComment + ")";
+
+                // This decision becomes the Close as Superseded row,
+                // so no second system row is written.
+                new ClosureService(service).CloseAsSuperseded(
+                    complaint.Id,
+                    candidate.Id,
+                    false);
+
+                tracingService.Trace(
+                    "Approve converted to Close as Superseded.");
+
+                return;
+            }
+
+            // BRD 5.3.3: a lower-severity complaint in the same unit that
+            // still holds an Issued voucher must be cancelled first.
+            Entity lowerWithVoucher =
+                evaluator.FindLowerSeverityWithIssuedVoucher(complaint);
+
+            if (lowerWithVoucher != null)
+            {
                 throw new InvalidPluginExecutionException(
-                    "A higher-severity Complaint exists. " +
-                    "The Complaint must be processed as Superseded.");
+                    "Complaint " +
+                    lowerWithVoucher.GetAttributeValue<string>(
+                        LogicalNames.ComplaintNumber) +
+                    " has an issued voucher for the same reservation. " +
+                    "Cancel it before approving this complaint.");
             }
 
             // Verify an existing Pending Approval voucher.
@@ -265,6 +331,46 @@ namespace ACRVS.Validations.Complaint
 
             tracingService.Trace(
                 "Complaint approved. Voucher issuance can begin.");
+        }
+
+        // Supervisor closes an Under Review complaint as Superseded (V32).
+        private static void CloseAsSupersededComplaint(
+            Entity complaint,
+            Entity decision,
+            IOrganizationService service,
+            ITracingService tracingService)
+        {
+            ValidateUnderReview(complaint);
+
+            RequireComments(decision);
+
+            EntityReference superseding =
+                decision.GetAttributeValue<EntityReference>(
+                    "rjp_supersedingcomplaint");
+
+            if (superseding == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Select the Superseding Complaint.");
+            }
+
+            Entity candidate =
+                new SupersedingComplaintEvaluator(service)
+                    .FindCandidate(complaint);
+
+            if (candidate == null || candidate.Id != superseding.Id)
+            {
+                throw new InvalidPluginExecutionException(
+                    "The selected complaint is not a valid superseding complaint: " +
+                    "it must have the same customer, hotel and reservation, " +
+                    "and a higher severity.");
+            }
+
+            // The Supervisor's decision is the Decision row, so no system row.
+            new ClosureService(service).CloseAsSuperseded(
+                complaint.Id,
+                superseding.Id,
+                false);
         }
 
         // Rejects the pending voucher and closes the complaint.
@@ -345,6 +451,56 @@ namespace ACRVS.Validations.Complaint
 
             tracingService.Trace(
                 "Complaint moved to Info Requested.");
+        }
+
+        // Closes an Under Review complaint with Closure Reason Other.
+        private static void CloseAsOtherComplaint(
+            Entity complaint,
+            Entity decision,
+            IOrganizationService service,
+            ITracingService tracingService)
+        {
+            ValidateUnderReview(complaint);
+
+            string comments = RequireComments(decision);
+
+            VoucherService vouchers = new VoucherService(service);
+
+            Entity pending = vouchers.Find(
+                complaint.Id,
+                OptionSetValues.VoucherStatus.PendingApproval);
+
+            if (pending != null)
+            {
+                Entity voucherUpdate = new Entity(
+                    LogicalNames.Voucher,
+                    pending.Id);
+
+                voucherUpdate[LogicalNames.VoucherStatus] =
+                    new OptionSetValue(
+                        OptionSetValues.VoucherStatus.Rejected);
+
+                service.Update(voucherUpdate);
+            }
+
+            Entity update = new Entity(
+                LogicalNames.Complaint,
+                complaint.Id);
+
+            update[LogicalNames.ComplaintStatus] =
+                new OptionSetValue(
+                    OptionSetValues.ComplaintStatus.Closed);
+
+            update["rjp_closurereason"] =
+                new OptionSetValue(
+                    OptionSetValues.ClosureReason.Other);
+
+            update["rjp_closurejustification"] = comments;
+
+            service.Update(update);
+
+            tracingService.Trace(
+                "Complaint closed with Closure Reason Other.");
         }
 
         // Applies an override without approving or issuing a voucher.

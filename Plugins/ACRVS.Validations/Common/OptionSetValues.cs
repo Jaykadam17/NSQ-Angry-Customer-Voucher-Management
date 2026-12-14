@@ -48,6 +48,7 @@
             public const int CancelVoucher = 5;
             public const int CloseAsSuperseded = 6;
             public const int RetryIssuance = 7;
+            public const int CloseAsOther = 8;
         }
 
         internal static class OverrideSeverity
