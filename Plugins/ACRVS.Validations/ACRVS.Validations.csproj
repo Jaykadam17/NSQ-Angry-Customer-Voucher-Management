@@ -116,6 +116,7 @@
     <Compile Include="Services\AmountCalculator.cs" />
     <Compile Include="Services\ClosureService.cs" />
     <Compile Include="Services\SupersedingComplaintEvaluator.cs" />
+    <Compile Include="Services\VoucherHistoryService.cs" />
     <Compile Include="Task\TaskSatisfactionSyncPlugin.cs" />
     <Compile Include="Voucher\VoucherHistoryPlugin.cs" />
     <Compile Include="Voucher\VoucherIssuancePlugin.cs" />

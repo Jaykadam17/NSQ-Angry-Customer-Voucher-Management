@@ -47,6 +47,7 @@
             public const int OverrideApprove = 4;
             public const int CancelVoucher = 5;
             public const int CloseAsSuperseded = 6;
+            public const int RetryIssuance = 7;
         }
 
         internal static class OverrideSeverity
@@ -90,6 +91,16 @@
             public const int Approved = 911760001;
             public const int Rejected = 911760002;
             public const int SentBack = 911760003;
+        }
+        internal static class ComplaintStatus
+        {
+            public const int Draft = 911760000;
+            public const int Submitted = 911760001;
+            public const int UnderReview = 911760002;
+            public const int InfoRequested = 911760003;
+            public const int Approved = 911760004;
+            public const int Rejected = 911760005;
+            public const int Closed = 911760006;
         }
     }
 }
