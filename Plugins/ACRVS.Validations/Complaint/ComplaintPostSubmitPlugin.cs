@@ -318,11 +318,11 @@ namespace ACRVS.Validations.Complaint
             tracingService.Trace(
                 "ComplaintPostSubmitPlugin: Complaint ready for review.");
 
-            // Ensure Pending Approval Voucher exists.
-            Guid voucherId =
-                voucherServiceForReview.EnsurePending(
-                    context.PrimaryEntityId,
-                    customer);
+           // Ensure Pending Approval Voucher exists.
+Guid voucherId =
+    voucherServiceForReview.EnsurePending(
+        context.PrimaryEntityId,
+        customer);
 
             tracingService.Trace(
                 "ComplaintPostSubmitPlugin: Voucher ensured. ID: {0}",

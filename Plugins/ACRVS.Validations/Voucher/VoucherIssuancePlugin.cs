@@ -7,214 +7,163 @@ using System.Linq;
 
 namespace ACRVS.Validations.Voucher
 {
+    // Two steps, both PostOperation, Run in User's Context = admin / service account:
+    //  A) rjp_complaint Update, filtering rjp_complaintstatus (runs when status becomes Approved)
+    //  B) rjp_complaintdecision Create (runs only for Retry Issuance)
+    // Depth: Step A is reached at depth 2 (Decision Create -> DecisionHandler -> complaint Update).
     public class VoucherIssuancePlugin : PluginBase
     {
-        private const int UnderReview = 911760002;
-        private const int Closed = 911760006;
-
         protected override void ExecutePlugin(
             IPluginExecutionContext context,
             IOrganizationService service,
             ITracingService tracingService)
         {
-            if (context.Depth > 1) return;
+            if (context.Depth > 2) return;
 
-            Entity decision = PluginHelpers.GetTargetEntity(context);
+            Entity target = PluginHelpers.GetTargetEntity(context);
+            if (target == null) return;
 
-            if (decision == null ||
-                decision.LogicalName != LogicalNames.ComplaintDecision)
-                return;
+            Guid complaintId;
+            bool isRetry = false;
 
-            OptionSetValue type =
-                decision.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.DecisionType);
-
-            if (type == null ||
-                type.Value != OptionSetValues.DecisionType.Approve)
-                return;
-
-            EntityReference complaintRef =
-                decision.GetAttributeValue<EntityReference>(
-                    LogicalNames.ComplaintLookup);
-
-            if (complaintRef == null)
+            if (target.LogicalName == LogicalNames.Complaint)
             {
-                throw new InvalidPluginExecutionException(
-                    "Complaint Decision must reference a Complaint.");
+                OptionSetValue newStatus = target.GetAttributeValue<OptionSetValue>(LogicalNames.ComplaintStatus);
+                if (newStatus == null || newStatus.Value != OptionSetValues.ComplaintStatus.Approved) return;
+                complaintId = target.Id;
+            }
+            else if (target.LogicalName == LogicalNames.ComplaintDecision)
+            {
+                OptionSetValue type = target.GetAttributeValue<OptionSetValue>(LogicalNames.DecisionType);
+                if (type == null || type.Value != OptionSetValues.DecisionType.RetryIssuance) return;
+
+                EntityReference complaintRef = target.GetAttributeValue<EntityReference>(LogicalNames.ComplaintLookup);
+                if (complaintRef == null)
+                {
+                    throw new InvalidPluginExecutionException("Complaint Decision must reference a Complaint.");
+                }
+                complaintId = complaintRef.Id;
+                isRetry = true;
+            }
+            else
+            {
+                return;
             }
 
-            VoucherService vouchers = new VoucherService(service);
+            if (isRetry)
+            {
+                Entity current = service.Retrieve(
+                    LogicalNames.Complaint, complaintId, new ColumnSet(LogicalNames.ComplaintStatus));
+                OptionSetValue status = current.GetAttributeValue<OptionSetValue>(LogicalNames.ComplaintStatus);
+                if (status == null || status.Value != OptionSetValues.ComplaintStatus.Approved)
+                {
+                    throw new InvalidPluginExecutionException("Only an Approved complaint can be retried.");
+                }
+            }
 
-            vouchers.Lock(complaintRef.Id);
+            try
+            {
+                Issue(complaintId, service, tracingService);
+            }
+            catch (Exception ex)
+            {
+                // VI-07: the complaint stays Approved and the error is kept for a Retry Issuance.
+                tracingService.Trace("Issuance failed: {0}", ex.ToString());
+                SaveError(service, complaintId, ex.Message);
+            }
+        }
+
+        private static void Issue(Guid complaintId, IOrganizationService service, ITracingService tracingService)
+        {
+            VoucherService vouchers = new VoucherService(service);
+            vouchers.Lock(complaintId);
+
+            // A retry after the voucher was issued: finish closing the complaint if that step failed.
+            if (vouchers.Find(complaintId, OptionSetValues.VoucherStatus.Issued) != null)
+            {
+                CloseComplaint(service, complaintId);
+                return;
+            }
+
+            Entity pending = vouchers.Find(complaintId, OptionSetValues.VoucherStatus.PendingApproval);
+            if (pending == null)
+            {
+                throw new InvalidPluginExecutionException("No Pending Approval voucher exists for this complaint.");
+            }
 
             Entity complaint = service.Retrieve(
                 LogicalNames.Complaint,
-                complaintRef.Id,
+                complaintId,
                 new ColumnSet(
-                    LogicalNames.ComplaintStatus,
                     LogicalNames.CustomerTier,
                     LogicalNames.EffectiveSeverity,
                     LogicalNames.CalculatedSeverity,
-                    LogicalNames.IncidentType,
-                    LogicalNames.Customer,
-                    LogicalNames.Hotel,
-                    LogicalNames.ReservationNumber));
-
-            OptionSetValue status =
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.ComplaintStatus);
-
-            if (status == null || status.Value != UnderReview)
-            {
-                throw new InvalidPluginExecutionException(
-                    "Only an Under Review complaint can be approved.");
-            }
-
-            var candidate =
-                new SupersedingComplaintEvaluator(service)
-                    .FindCandidate(complaint);
-
-            if (candidate != null)
-            {
-                new ClosureService(service)
-                    .CloseAsSuperseded(complaint.Id, candidate.Id);
-
-                return;
-            }
-
-            Entity lowerWithVoucher =
-                new SupersedingComplaintEvaluator(service)
-                    .FindLowerSeverityWithIssuedVoucher(complaint);
-
-            if (lowerWithVoucher != null)
-            {
-                throw new InvalidPluginExecutionException(
-                    "Complaint " +
-                    lowerWithVoucher.GetAttributeValue<string>(
-                        LogicalNames.ComplaintNumber) +
-                    " has an issued voucher for the same reservation. " +
-                    "Cancel it before approving this complaint.");
-            }
-
-            if (vouchers.Find(
-                complaintRef.Id,
-                OptionSetValues.VoucherStatus.Issued) != null)
-            {
-                throw new InvalidPluginExecutionException(
-                    "This complaint already has an issued voucher.");
-            }
-
-            Entity pending = vouchers.Find(
-                complaintRef.Id,
-                OptionSetValues.VoucherStatus.PendingApproval);
-
-            if (pending == null)
-            {
-                throw new InvalidPluginExecutionException(
-                    "No Pending Approval voucher exists for this complaint.");
-            }
+                    LogicalNames.IncidentType));
 
             OptionSetValue severity =
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.EffectiveSeverity)
-                ??
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.CalculatedSeverity);
-
-            OptionSetValue tier =
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.CustomerTier);
-
+                complaint.GetAttributeValue<OptionSetValue>(LogicalNames.EffectiveSeverity) ??
+                complaint.GetAttributeValue<OptionSetValue>(LogicalNames.CalculatedSeverity);
+            OptionSetValue tier = complaint.GetAttributeValue<OptionSetValue>(LogicalNames.CustomerTier);
             if (severity == null || tier == null)
             {
-                throw new InvalidPluginExecutionException(
-                    "Severity or Customer Tier is missing on the Complaint.");
+                throw new InvalidPluginExecutionException("Severity or Customer Tier is missing on the Complaint.");
             }
 
             ConfigService config = new ConfigService(service);
+            decimal amount = new AmountCalculator(config).CalculateAmount(severity.Value, tier.Value);
 
-            decimal amount =
-                new AmountCalculator(config)
-                    .CalculateAmount(severity.Value, tier.Value);
-
-            int validityDays =
-                config.GetIntValue(ConfigKeys.VoucherValidityDays);
-
+            int validityDays = config.GetIntValue(ConfigKeys.VoucherValidityDays);
             if (validityDays <= 0)
             {
-                throw new InvalidPluginExecutionException(
-                    "Voucher Validity Days must be greater than zero.");
+                throw new InvalidPluginExecutionException("Voucher Validity Days must be greater than zero.");
             }
 
-            DateTime issueDate =
-                DateTime.UtcNow.AddMinutes(330).Date; // IST
+            DateTime issueDate = DateTime.UtcNow.AddMinutes(330).Date; // IST
 
-            Entity voucher =
-                new Entity(LogicalNames.Voucher, pending.Id);
-
-            voucher[LogicalNames.VoucherAmount] =
-                new Money(amount);
-
-            voucher[LogicalNames.VoucherStatus] =
-                new OptionSetValue(
-                    OptionSetValues.VoucherStatus.Issued);
-
-            voucher[LogicalNames.IssueDate] =
-                issueDate;
-
-            voucher[LogicalNames.ExpiryDate] =
-                issueDate.AddDays(validityDays);
-
-            voucher[LogicalNames.SeveritySnapshot] =
-                severity;
-
-            voucher[LogicalNames.CustomerTierSnapshot] =
-                tier;
-
+            Entity voucher = new Entity(LogicalNames.Voucher, pending.Id);
+            voucher[LogicalNames.VoucherAmount] = new Money(amount);
+            voucher[LogicalNames.VoucherStatus] = new OptionSetValue(OptionSetValues.VoucherStatus.Issued);
+            voucher[LogicalNames.IssueDate] = issueDate;
+            voucher[LogicalNames.ExpiryDate] = issueDate.AddDays(validityDays);
+            voucher[LogicalNames.SeveritySnapshot] = severity;
+            voucher[LogicalNames.CustomerTierSnapshot] = tier;
             voucher[LogicalNames.IncidentTypeSnapshot] =
-                complaint.GetAttributeValue<OptionSetValue>(
-                    LogicalNames.IncidentType);
+                complaint.GetAttributeValue<OptionSetValue>(LogicalNames.IncidentType);
 
-            string requestNo =
-                pending.GetAttributeValue<string>(
-                    LogicalNames.VoucherRequestNumber);
-
+            string requestNo = pending.GetAttributeValue<string>(LogicalNames.VoucherRequestNumber);
             if (!string.IsNullOrWhiteSpace(requestNo))
             {
-                voucher[LogicalNames.VoucherNumber] =
-                    "HV-" +
-                    new string(
-                        requestNo.Where(char.IsDigit).ToArray());
+                voucher[LogicalNames.VoucherNumber] = "HV-" + new string(requestNo.Where(char.IsDigit).ToArray());
             }
 
             service.Update(voucher);
 
-            Entity close =
-                new Entity(
-                    LogicalNames.Complaint,
-                    complaintRef.Id);
+            CloseComplaint(service, complaintId);
 
-            close[LogicalNames.ComplaintStatus] =
-                new OptionSetValue(Closed);
+            tracingService.Trace("Voucher issued. Amount = {0}", amount);
+        }
 
-            close["rjp_closurereason"] =
-                new OptionSetValue(
-                    OptionSetValues.ClosureReason.VoucherIssued);
+        // Closes an Approved complaint as Voucher Issued and clears any earlier error.
+        private static void CloseComplaint(IOrganizationService service, Guid complaintId)
+        {
+            Entity current = service.Retrieve(
+                LogicalNames.Complaint, complaintId, new ColumnSet(LogicalNames.ComplaintStatus));
+            OptionSetValue status = current.GetAttributeValue<OptionSetValue>(LogicalNames.ComplaintStatus);
+            if (status == null || status.Value != OptionSetValues.ComplaintStatus.Approved) return;
 
-            // NEW: Record successful Supervisor approval.
-            close[LogicalNames.ApprovalDecision] =
-                new OptionSetValue(
-                    OptionSetValues.ApprovalDecision.Approved);
-
+            Entity close = new Entity(LogicalNames.Complaint, complaintId);
+            close[LogicalNames.ComplaintStatus] = new OptionSetValue(OptionSetValues.ComplaintStatus.Closed);
+            close["rjp_closurereason"] = new OptionSetValue(OptionSetValues.ClosureReason.VoucherIssued);
+            close[LogicalNames.IssuanceError] = null;
             service.Update(close);
+        }
 
-            // NEW: Trace the Approval Decision update.
-            tracingService.Trace(
-                "VoucherIssuancePlugin: Approval Decision set to Approved.");
-
-            tracingService.Trace(
-                "Voucher issued. Amount = {0}",
-                amount);
+        private static void SaveError(IOrganizationService service, Guid complaintId, string message)
+        {
+            Entity update = new Entity(LogicalNames.Complaint, complaintId);
+            update[LogicalNames.IssuanceError] =
+                message != null && message.Length > 2000 ? message.Substring(0, 2000) : message;
+            service.Update(update);
         }
     }
 }
