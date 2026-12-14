@@ -21,6 +21,10 @@ namespace ACRVS.Validations.Complaint
      * Re-evaluates severity and superseding conditions.
      * Reuses the existing Pending Approval Voucher.
      * Rejects an existing Pending Voucher if severity becomes Minor.
+     *
+     * Issued Voucher Protection:
+     * Prevents automatic closure or Pending Approval processing
+     * when an Issued Voucher already exists.
      */
     public class ComplaintPostSubmitPlugin : PluginBase
     {
@@ -36,7 +40,9 @@ namespace ACRVS.Validations.Complaint
             ITracingService tracingService)
         {
             tracingService.Trace(
-                "ComplaintPostSubmitPlugin: Execution started.");
+                "ComplaintPostSubmitPlugin: Execution started. Message={0}, Depth={1}",
+                context.MessageName,
+                context.Depth);
 
             Entity target =
                 PluginHelpers.GetTargetEntity(context);
@@ -131,10 +137,27 @@ namespace ACRVS.Validations.Complaint
                 tracingService.Trace(
                     "ComplaintPostSubmitPlugin: Minor severity detected.");
 
-                // Check for an existing Pending Approval Voucher.
                 VoucherService voucherService =
                     new VoucherService(service, tracingService);
 
+                // Protect an existing Issued Voucher.
+                Entity issuedVoucher =
+                    voucherService.Find(
+                        context.PrimaryEntityId,
+                        OptionSetValues.VoucherStatus.Issued);
+
+                if (issuedVoucher != null)
+                {
+                    tracingService.Trace(
+                        "ComplaintPostSubmitPlugin: Issued Voucher found. Automatic closure blocked.");
+
+                    throw new InvalidPluginExecutionException(
+                        "This Complaint has an Issued Voucher. " +
+                        "The Supervisor must complete the required " +
+                        "voucher cancellation process before closure.");
+                }
+
+                // Check for an existing Pending Approval Voucher.
                 Entity pendingVoucher =
                     voucherService.Find(
                         context.PrimaryEntityId,
@@ -236,6 +259,25 @@ namespace ACRVS.Validations.Complaint
                     "Customer is required for Pending Approval Voucher.");
             }
 
+            VoucherService voucherServiceForReview =
+                new VoucherService(service, tracingService);
+
+            // Protect an existing Issued Voucher.
+            Entity existingIssuedVoucher =
+                voucherServiceForReview.Find(
+                    context.PrimaryEntityId,
+                    OptionSetValues.VoucherStatus.Issued);
+
+            if (existingIssuedVoucher != null)
+            {
+                tracingService.Trace(
+                    "ComplaintPostSubmitPlugin: Issued Voucher found. Pending Approval processing blocked.");
+
+                throw new InvalidPluginExecutionException(
+                    "An Issued Voucher already exists for this Complaint. " +
+                    "The Supervisor must review the voucher before further processing.");
+            }
+
             // Initial submission requires status transition.
             // Resubmit button has already requested Under Review.
             if (isInitialSubmit)
@@ -243,6 +285,15 @@ namespace ACRVS.Validations.Complaint
                 complaintUpdate[LogicalNames.ComplaintStatus] =
                     new OptionSetValue(UnderReview);
             }
+
+            // NEW: Mark Complaint as awaiting Supervisor decision.
+            // Applies to initial submission and valid resubmission.
+            complaintUpdate[LogicalNames.ApprovalDecision] =
+                new OptionSetValue(
+                    OptionSetValues.ApprovalDecision.Pending);
+
+            tracingService.Trace(
+                "ComplaintPostSubmitPlugin: Approval Decision set to Pending.");
 
             // Preserve the original Review Started On timestamp.
             DateTime? reviewStartedOn =
@@ -268,9 +319,6 @@ namespace ACRVS.Validations.Complaint
                 "ComplaintPostSubmitPlugin: Complaint ready for review.");
 
             // Ensure Pending Approval Voucher exists.
-            VoucherService voucherServiceForReview =
-                new VoucherService(service, tracingService);
-
             Guid voucherId =
                 voucherServiceForReview.EnsurePending(
                     context.PrimaryEntityId,
