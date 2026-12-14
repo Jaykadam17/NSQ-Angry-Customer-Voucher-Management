@@ -1,89 +1,99 @@
-﻿using Microsoft.Xrm.Sdk;
+﻿using System;
+using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using ACRVS.Validations.Common;
 
 namespace ACRVS.Validations.Voucher
 {
+    /*
+     * Plug-in: VoucherCancellationPlugin
+     * Validation: V22 - Cancel Issued Voucher
+     *
+     * Purpose:
+     * Allows authorized cancellation of an Issued Voucher
+     * through a Complaint Decision.
+     *
+     * Requires cancellation justification and records
+     * cancellation details without deleting Voucher history.
+     */
     public class VoucherCancellationPlugin : PluginBase
     {
-        // Complaint Decision table and column logical names
-        private const string DecisionTable =
-            "rjp_complaintdecision";
+        private const string CommentsField = "rjp_comments";
+        private const string VoucherLookupField = "rjp_voucher";
 
-        private const string DecisionTypeField =
-            "rjp_decisiontype";
+        private const string CancellationJustification =
+            "rjp_cancellationjustification";
 
-        private const string VoucherLookupField =
-            "rjp_voucher";
-
-        // Voucher table and Status column logical names
-        private const string VoucherTable =
-            "rjp_voucher";
-
-        private const string VoucherStatusField =
-            "rjp_voucherstatus";
-
-        // Decision Type Choice value
-        private const int CancelVoucherDecision = 5;
-
-        // Voucher Status Choice values
-        private const int IssuedStatus = 911760002;
-        private const int CancelledStatus = 911760004;
+        private const string CancelledBy = "rjp_cancelledby";
+        private const string CancelledOn = "rjp_cancelledon";
 
         protected override void ExecutePlugin(
             IPluginExecutionContext context,
             IOrganizationService service,
             ITracingService tracingService)
         {
-            // Stop if the Target record is missing
-            if (!context.InputParameters.Contains("Target") ||
-                !(context.InputParameters["Target"] is Entity))
-            {
-                return;
-            }
-
-            Entity decision =
-                (Entity)context.InputParameters["Target"];
-
             tracingService.Trace(
-                "VoucherCancellationPlugin started.");
+                "VoucherCancellationPlugin: Execution started. Message={0}, Depth={1}",
+                context.MessageName,
+                context.Depth);
 
-            // Run only for Complaint Decision records
-            if (decision.LogicalName != DecisionTable)
+            // Get Complaint Decision from Target.
+            Entity decision =
+                PluginHelpers.GetTargetEntity(context);
+
+            if (decision == null ||
+                decision.LogicalName != LogicalNames.ComplaintDecision)
             {
                 tracingService.Trace(
-                    "Incorrect table. Plug-in stopped.");
+                    "VoucherCancellationPlugin: Invalid Target. Execution stopped.");
 
                 return;
             }
 
-            // Get the selected Decision Type
+            // Get Decision Type.
             OptionSetValue decisionType =
                 decision.GetAttributeValue<OptionSetValue>(
-                    DecisionTypeField);
+                    LogicalNames.DecisionType);
 
-            if (decisionType == null)
+            if (decisionType == null ||
+                decisionType.Value !=
+                OptionSetValues.DecisionType.CancelVoucher)
             {
                 tracingService.Trace(
-                    "Decision Type was not found.");
+                    "VoucherCancellationPlugin: Not a Cancel Voucher decision.");
 
                 return;
             }
 
             tracingService.Trace(
-                "Decision Type value: {0}",
-                decisionType.Value);
+                "VoucherCancellationPlugin: Cancel Voucher decision detected.");
 
-            // Run only when Decision Type is Cancel Voucher
-            if (decisionType.Value != CancelVoucherDecision)
+            // Get cancellation justification.
+            string comments =
+                decision.GetAttributeValue<string>(
+                    CommentsField);
+
+            if (string.IsNullOrWhiteSpace(comments))
             {
                 tracingService.Trace(
-                    "Decision is not Cancel Voucher. Plug-in stopped.");
+                    "VoucherCancellationPlugin: Cancellation justification missing.");
 
-                return;
+                throw new InvalidPluginExecutionException(
+                    "Cancellation justification is required.");
             }
 
-            // Get the selected Voucher
+            // Get selected Complaint.
+            EntityReference complaintReference =
+                decision.GetAttributeValue<EntityReference>(
+                    LogicalNames.ComplaintLookup);
+
+            if (complaintReference == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Please select a Complaint.");
+            }
+
+            // Get selected Voucher.
             EntityReference voucherReference =
                 decision.GetAttributeValue<EntityReference>(
                     VoucherLookupField);
@@ -94,46 +104,90 @@ namespace ACRVS.Validations.Voucher
                     "Please select a Voucher to cancel.");
             }
 
-            // Retrieve the selected Voucher Status
+            tracingService.Trace(
+                "VoucherCancellationPlugin: Complaint and Voucher references retrieved.");
+
+            // Retrieve Voucher Status and Linked Complaint.
             Entity voucher = service.Retrieve(
-                VoucherTable,
+                LogicalNames.Voucher,
                 voucherReference.Id,
-                new ColumnSet(VoucherStatusField));
+                new ColumnSet(
+                    LogicalNames.VoucherStatus,
+                    LogicalNames.LinkedComplaint));
 
             OptionSetValue voucherStatus =
                 voucher.GetAttributeValue<OptionSetValue>(
-                    VoucherStatusField);
+                    LogicalNames.VoucherStatus);
 
-            if (voucherStatus == null)
+            EntityReference linkedComplaint =
+                voucher.GetAttributeValue<EntityReference>(
+                    LogicalNames.LinkedComplaint);
+
+            // Verify Voucher belongs to selected Complaint.
+            if (linkedComplaint == null ||
+                linkedComplaint.Id != complaintReference.Id)
             {
+                tracingService.Trace(
+                    "VoucherCancellationPlugin: Voucher does not belong to selected Complaint.");
+
                 throw new InvalidPluginExecutionException(
-                    "Voucher Status was not found.");
+                    "The selected Voucher does not belong to the selected Complaint.");
             }
 
             tracingService.Trace(
-                "Current Voucher Status: {0}",
-                voucherStatus.Value);
+                "VoucherCancellationPlugin: Voucher belongs to selected Complaint.");
 
-            // Block Pending, Rejected, Expired, and Cancelled Vouchers
-            if (voucherStatus.Value != IssuedStatus)
+            // Allow cancellation only for Issued Vouchers.
+            if (voucherStatus == null ||
+                voucherStatus.Value !=
+                OptionSetValues.VoucherStatus.Issued)
             {
+                tracingService.Trace(
+                    "VoucherCancellationPlugin: Voucher is not Issued.");
+
                 throw new InvalidPluginExecutionException(
                     "Only an Issued Voucher can be cancelled.");
             }
 
-            // Change Voucher Status from Issued to Cancelled
+            tracingService.Trace(
+                "VoucherCancellationPlugin: Issued Voucher validated.");
+
+            // Prepare Voucher cancellation update.
             Entity voucherUpdate =
                 new Entity(
-                    VoucherTable,
+                    LogicalNames.Voucher,
                     voucherReference.Id);
 
-            voucherUpdate[VoucherStatusField] =
-                new OptionSetValue(CancelledStatus);
+            // Change Voucher Status to Cancelled.
+            voucherUpdate[LogicalNames.VoucherStatus] =
+                new OptionSetValue(
+                    OptionSetValues.VoucherStatus.Cancelled);
 
+            // Save Supervisor's cancellation justification.
+            voucherUpdate[CancellationJustification] =
+                comments.Trim();
+
+            // Record who initiated the cancellation.
+            voucherUpdate[CancelledBy] =
+                new EntityReference(
+                    "systemuser",
+                    context.InitiatingUserId);
+
+            // Record cancellation date and time.
+            voucherUpdate[CancelledOn] =
+                DateTime.UtcNow;
+
+            // Update the existing Voucher.
             service.Update(voucherUpdate);
 
             tracingService.Trace(
-                "Voucher Status changed from Issued to Cancelled.");
+                "VoucherCancellationPlugin: Voucher Status changed from Issued to Cancelled.");
+
+            tracingService.Trace(
+                "VoucherCancellationPlugin: Cancellation justification and audit details recorded.");
+
+            tracingService.Trace(
+                "VoucherCancellationPlugin: Execution completed successfully.");
         }
     }
 }

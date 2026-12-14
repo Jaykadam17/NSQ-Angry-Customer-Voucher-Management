@@ -536,16 +536,16 @@ function showReopenMessage(message) {
 }
 ////////////////////////////////////////////////////////////////////////////////////////
 // Resubmits an Info Requested Complaint
+// Resubmits an Info Requested Complaint
 function resubmitComplaint(primaryControl) {
 
     // Get the current Complaint form
     var formContext = primaryControl;
 
-    // Get the Complaint Status field
+    // Get Complaint Status
     var statusField =
         formContext.getAttribute("rjp_complaintstatus");
 
-    // Stop if the field is not available
     if (!statusField) {
         showResubmitMessage(
             "Complaint Status field was not found."
@@ -557,10 +557,9 @@ function resubmitComplaint(primaryControl) {
     var INFO_REQUESTED = 911760003;
     var UNDER_REVIEW = 911760002;
 
-    // Get the current Complaint Status
+    // Check current status
     var currentStatus = statusField.getValue();
 
-    // Allow Resubmit only for Info Requested
     if (currentStatus !== INFO_REQUESTED) {
         showResubmitMessage(
             "Only an Info Requested Complaint can be resubmitted."
@@ -568,26 +567,46 @@ function resubmitComplaint(primaryControl) {
         return;
     }
 
-    // Change the Status to Under Review
+    // Change status to Under Review
     statusField.setValue(UNDER_REVIEW);
     statusField.setSubmitMode("always");
 
-    // Save the Complaint
+    // Save Complaint
     formContext.data.save().then(
+
         function () {
+
             showResubmitMessage(
                 "Complaint resubmitted successfully."
             );
 
             formContext.ui.refreshRibbon();
         },
+
         function (error) {
-            showResubmitMessage(
-                "Complaint could not be resubmitted. " +
-                error.message
-            );
-        }
+
+    // Restore Info Requested when saving fails.
+    statusField.setValue(INFO_REQUESTED);
+
+    // Log the error for debugging.
+    console.error(
+        "Complaint resubmission failed:",
+        error.message
     );
+
+    formContext.ui.refreshRibbon();
+}
+    );
+}
+
+
+// Displays a Resubmit message
+function showResubmitMessage(message) {
+
+    Xrm.Navigation.openAlertDialog({
+        title: "Resubmit Complaint",
+        text: message
+    });
 }
 
 

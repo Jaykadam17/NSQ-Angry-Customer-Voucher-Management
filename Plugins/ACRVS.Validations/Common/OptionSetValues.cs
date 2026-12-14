@@ -83,5 +83,13 @@
             public const int SupersededByMoreSevereIncident = 911760004;
             public const int Other = 911760005;
         }
+
+        internal static class ApprovalDecision
+        {
+            public const int Pending = 911760000;
+            public const int Approved = 911760001;
+            public const int Rejected = 911760002;
+            public const int SentBack = 911760003;
+        }
     }
 }
