@@ -16,7 +16,9 @@ namespace ACRVS.Validations.Voucher
      * Requires cancellation justification and records
      * cancellation details without deleting Voucher history.
      */
-    public class VoucherCancellationPlugin : PluginBase
+
+    // SS-08A FIX: Capture privileged service without changing PluginBase.
+    public class VoucherCancellationPlugin : PluginBase, IPlugin
     {
         private const string CommentsField = "rjp_comments";
         private const string VoucherLookupField = "rjp_voucher";
@@ -26,6 +28,39 @@ namespace ACRVS.Validations.Voucher
 
         private const string CancelledBy = "rjp_cancelledby";
         private const string CancelledOn = "rjp_cancelledon";
+
+        // SS-08A FIX: Approved cancellation roles.
+        private static readonly object[] AllowedDecisionRoles =
+            new object[]
+            {
+                "RJP Supervisor",
+                "System Administrator"
+            };
+
+        // SS-08A FIX: Execution-specific SYSTEM service.
+        [ThreadStatic]
+        private static IOrganizationService _systemService;
+
+        // SS-08A FIX: Obtain SYSTEM service and preserve PluginBase pipeline.
+        void IPlugin.Execute(IServiceProvider serviceProvider)
+        {
+            IOrganizationServiceFactory serviceFactory =
+                (IOrganizationServiceFactory)
+                serviceProvider.GetService(
+                    typeof(IOrganizationServiceFactory));
+
+            try
+            {
+                _systemService =
+                    serviceFactory.CreateOrganizationService(null);
+
+                base.Execute(serviceProvider);
+            }
+            finally
+            {
+                _systemService = null;
+            }
+        }
 
         protected override void ExecutePlugin(
             IPluginExecutionContext context,
@@ -67,6 +102,18 @@ namespace ACRVS.Validations.Voucher
 
             tracingService.Trace(
                 "VoucherCancellationPlugin: Cancel Voucher decision detected.");
+
+            // ==========================================
+            // SS-08A FIX: Supervisor Authorization
+            // ==========================================
+
+            IOrganizationService systemService =
+                GetSystemService();
+
+            EnsureAuthorizedSupervisor(
+                context,
+                systemService,
+                tracingService);
 
             // Get cancellation justification.
             string comments =
@@ -177,8 +224,13 @@ namespace ACRVS.Validations.Voucher
             voucherUpdate[CancelledOn] =
                 DateTime.UtcNow;
 
-            // Update the existing Voucher.
-            service.Update(voucherUpdate);
+            // ==========================================
+            // SS-08A FIX: Privileged Voucher Update
+            // ==========================================
+
+            // Supervisor has no direct Voucher Write permission.
+            // Authorization and business validations have passed.
+            systemService.Update(voucherUpdate);
 
             tracingService.Trace(
                 "VoucherCancellationPlugin: Voucher Status changed from Issued to Cancelled.");
@@ -188,6 +240,127 @@ namespace ACRVS.Validations.Voucher
 
             tracingService.Trace(
                 "VoucherCancellationPlugin: Execution completed successfully.");
+        }
+
+        // ==========================================
+        // SS-08A FIX: Get SYSTEM Service
+        // ==========================================
+
+        private static IOrganizationService GetSystemService()
+        {
+            if (_systemService == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "The internal service is not available. " +
+                    "Please contact the administrator.");
+            }
+
+            return _systemService;
+        }
+
+        // ==========================================
+        // SS-08A FIX: Supervisor Authorization
+        // ==========================================
+
+        private static void EnsureAuthorizedSupervisor(
+            IPluginExecutionContext context,
+            IOrganizationService systemService,
+            ITracingService tracingService)
+        {
+            Guid userId = context.InitiatingUserId;
+
+            bool allowed =
+                UserHasAnyRole(
+                    systemService,
+                    userId,
+                    AllowedDecisionRoles);
+
+            tracingService.Trace(
+                "VoucherCancellationPlugin: Supervisor authorization. " +
+                "InitiatingUserId={0}, Allowed={1}",
+                userId,
+                allowed);
+
+            if (!allowed)
+            {
+                throw new InvalidPluginExecutionException(
+                    "You are not authorized to cancel Vouchers.");
+            }
+        }
+
+        // ==========================================
+        // SS-08A FIX: Direct and Team Role Checks
+        // ==========================================
+
+        private static bool UserHasAnyRole(
+            IOrganizationService service,
+            Guid userId,
+            object[] roleNames)
+        {
+            // Check roles assigned directly to the user.
+            QueryExpression directQuery =
+                new QueryExpression("role");
+
+            directQuery.ColumnSet =
+                new ColumnSet("roleid");
+
+            directQuery.TopCount = 1;
+
+            directQuery.Criteria.AddCondition(
+                "name",
+                ConditionOperator.In,
+                roleNames);
+
+            LinkEntity userRoleLink =
+                directQuery.AddLink(
+                    "systemuserroles",
+                    "roleid",
+                    "roleid");
+
+            userRoleLink.LinkCriteria.AddCondition(
+                "systemuserid",
+                ConditionOperator.Equal,
+                userId);
+
+            if (service.RetrieveMultiple(directQuery)
+                .Entities.Count > 0)
+            {
+                return true;
+            }
+
+            // Check roles assigned through teams.
+            QueryExpression teamQuery =
+                new QueryExpression("role");
+
+            teamQuery.ColumnSet =
+                new ColumnSet("roleid");
+
+            teamQuery.TopCount = 1;
+
+            teamQuery.Criteria.AddCondition(
+                "name",
+                ConditionOperator.In,
+                roleNames);
+
+            LinkEntity teamRoleLink =
+                teamQuery.AddLink(
+                    "teamroles",
+                    "roleid",
+                    "roleid");
+
+            LinkEntity membershipLink =
+                teamRoleLink.AddLink(
+                    "teammembership",
+                    "teamid",
+                    "teamid");
+
+            membershipLink.LinkCriteria.AddCondition(
+                "systemuserid",
+                ConditionOperator.Equal,
+                userId);
+
+            return service.RetrieveMultiple(teamQuery)
+                .Entities.Count > 0;
         }
     }
 }

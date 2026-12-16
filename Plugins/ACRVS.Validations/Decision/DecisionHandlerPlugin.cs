@@ -6,16 +6,91 @@ using ACRVS.Validations.Services;
 
 namespace ACRVS.Validations.Complaint
 {
-    public class DecisionHandlerPlugin : PluginBase
+    /*
+     * Plugin: DecisionHandlerPlugin
+     *
+     * Processes authorized Supervisor decisions.
+     *
+     * Existing functionality preserved:
+     * - Approve
+     * - Reject
+     * - Send Back
+     * - Close as Superseded
+     * - Override Severity
+     * - Close as Other
+     * - Cancel Voucher delegation
+     * - Retry Issuance delegation
+     *
+     * Added:
+     * - Reopen eligible Closed Complaint
+     * - Mandatory Reopen Comments
+     * - Issued Voucher protection
+     * - Superseding Complaint protection
+     * - Previous Voucher linkage
+     * - Pending Approval Voucher creation/reuse
+     *
+     * PluginBase and VoucherService are unchanged.
+     */
+    public class DecisionHandlerPlugin : PluginBase, IPlugin
     {
-        private const int UnderReview = OptionSetValues.ComplaintStatus.UnderReview;
-        private const int InfoRequested = OptionSetValues.ComplaintStatus.InfoRequested;
-        private const int Closed = OptionSetValues.ComplaintStatus.Closed;
+        private const int UnderReview =
+            OptionSetValues.ComplaintStatus.UnderReview;
 
-        private const int ApprovedStatus = OptionSetValues.ComplaintStatus.Approved;
+        private const int InfoRequested =
+            OptionSetValues.ComplaintStatus.InfoRequested;
 
+        private const int Closed =
+            OptionSetValues.ComplaintStatus.Closed;
 
-        // Processes supervisor decisions and records execution failures.
+        private const int ApprovedStatus =
+            OptionSetValues.ComplaintStatus.Approved;
+
+        private const string ClosureReasonField =
+            "rjp_closurereason";
+
+        private const string SupersededByField =
+            "rjp_supersededby";
+
+        private const string PreviousVoucherField =
+            "rjp_previousvoucher";
+
+        private const int ClosureReasonVoucherIssued =
+            911760000;
+
+        private const int ClosureReasonSuperseded =
+            911760004;
+
+        private static readonly object[] AllowedDecisionRoles =
+            new object[]
+            {
+                "RJP Supervisor",
+                "System Administrator"
+            };
+
+        [ThreadStatic]
+        private static IOrganizationService _systemService;
+
+        // Existing SYSTEM service setup preserved.
+        void IPlugin.Execute(IServiceProvider serviceProvider)
+        {
+            IOrganizationServiceFactory serviceFactory =
+                (IOrganizationServiceFactory)
+                serviceProvider.GetService(
+                    typeof(IOrganizationServiceFactory));
+
+            try
+            {
+                _systemService =
+                    serviceFactory.CreateOrganizationService(null);
+
+                base.Execute(serviceProvider);
+            }
+            finally
+            {
+                _systemService = null;
+            }
+        }
+
         protected override void ExecutePlugin(
             IPluginExecutionContext context,
             IOrganizationService service,
@@ -30,7 +105,6 @@ namespace ACRVS.Validations.Complaint
                 context.Depth,
                 context.CorrelationId);
 
-            // Prevent unexpected recursive execution.
             if (context.Depth > 1)
             {
                 tracingService.Trace(
@@ -38,9 +112,9 @@ namespace ACRVS.Validations.Complaint
                 return;
             }
 
-            // Process only Complaint Decision creation in PreOperation.
             if (context.MessageName != "Create" ||
-                context.PrimaryEntityName != LogicalNames.ComplaintDecision ||
+                context.PrimaryEntityName !=
+                    LogicalNames.ComplaintDecision ||
                 context.Stage != 20)
             {
                 tracingService.Trace(
@@ -54,7 +128,8 @@ namespace ACRVS.Validations.Complaint
                     PluginHelpers.GetTargetEntity(context);
 
                 if (decision == null ||
-                    decision.LogicalName != LogicalNames.ComplaintDecision)
+                    decision.LogicalName !=
+                        LogicalNames.ComplaintDecision)
                 {
                     throw new InvalidPluginExecutionException(
                         "Complaint Decision Target is missing or invalid.");
@@ -74,7 +149,7 @@ namespace ACRVS.Validations.Complaint
                     "Processing Decision Type={0}",
                     decisionType.Value);
 
-                // Dedicated plugins handle cancellation.
+                // Existing cancellation delegation.
                 if (decisionType.Value ==
                     OptionSetValues.DecisionType.CancelVoucher)
                 {
@@ -83,13 +158,21 @@ namespace ACRVS.Validations.Complaint
                     return;
                 }
 
-                // VoucherIssuancePlugin handles retries.
+                // Existing retry delegation.
                 if (IsRetryDecision(decisionType.Value))
                 {
                     tracingService.Trace(
                         "Retry Issuance delegated to VoucherIssuancePlugin.");
                     return;
                 }
+
+                IOrganizationService systemService =
+                    GetSystemService();
+
+                EnsureAuthorizedSupervisor(
+                    context,
+                    systemService,
+                    tracingService);
 
                 EntityReference complaintRef =
                     decision.GetAttributeValue<EntityReference>(
@@ -118,7 +201,6 @@ namespace ACRVS.Validations.Complaint
                         LogicalNames.EffectiveSeverity,
                         LogicalNames.ReviewStartedOn));
 
-                // Capture the Complaint state before processing the decision.
                 PopulateDecisionSnapshots(
                     complaint,
                     decision,
@@ -127,29 +209,28 @@ namespace ACRVS.Validations.Complaint
                 switch (decisionType.Value)
                 {
                     case OptionSetValues.DecisionType.Approve:
-
                         ApproveComplaint(
                             complaint,
                             decision,
                             service,
+                            systemService,
                             tracingService);
                         break;
 
                     case OptionSetValues.DecisionType.Reject:
-
                         RejectComplaint(
                             complaint,
                             decision,
                             service,
+                            systemService,
                             tracingService);
                         break;
 
                     case OptionSetValues.DecisionType.SendBack:
-
                         SendBackComplaint(
                             complaint,
                             decision,
-                            service,
+                            systemService,
                             tracingService);
                         break;
 
@@ -158,15 +239,15 @@ namespace ACRVS.Validations.Complaint
                             complaint,
                             decision,
                             service,
+                            systemService,
                             tracingService);
                         break;
 
                     case OptionSetValues.DecisionType.OverrideApprove:
-
                         OverrideSeverity(
                             complaint,
                             decision,
-                            service,
+                            systemService,
                             tracingService);
                         break;
 
@@ -175,6 +256,17 @@ namespace ACRVS.Validations.Complaint
                             complaint,
                             decision,
                             service,
+                            systemService,
+                            tracingService);
+                        break;
+
+                    // NEW: Reopen decision.
+                    case OptionSetValues.DecisionType.Reopen:
+                        ReopenComplaint(
+                            complaint,
+                            decision,
+                            service,
+                            systemService,
                             tracingService);
                         break;
 
@@ -191,16 +283,13 @@ namespace ACRVS.Validations.Complaint
             }
             catch (InvalidPluginExecutionException ex)
             {
-                // Preserve meaningful business validation errors.
                 tracingService.Trace(
                     "DecisionHandlerPlugin validation failed: {0}",
                     ex.ToString());
-
                 throw;
             }
             catch (Exception ex)
             {
-                // Record unexpected failures without exposing internal details.
                 tracingService.Trace(
                     "DecisionHandlerPlugin unexpected error: {0}",
                     ex.ToString());
@@ -211,16 +300,126 @@ namespace ACRVS.Validations.Complaint
                     ex);
             }
         }
-        // Validates supervisor approval and starts voucher issuance.
+
+        private static IOrganizationService GetSystemService()
+        {
+            if (_systemService == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "The internal service is not available. " +
+                    "Please contact the administrator.");
+            }
+
+            return _systemService;
+        }
+
+        private static void EnsureAuthorizedSupervisor(
+            IPluginExecutionContext context,
+            IOrganizationService systemService,
+            ITracingService tracingService)
+        {
+            Guid userId = context.InitiatingUserId;
+
+            bool allowed =
+                UserHasAnyRole(
+                    systemService,
+                    userId,
+                    AllowedDecisionRoles);
+
+            tracingService.Trace(
+                "Supervisor authorization. InitiatingUserId={0}, Allowed={1}",
+                userId,
+                allowed);
+
+            if (!allowed)
+            {
+                throw new InvalidPluginExecutionException(
+                    "You are not authorized to record Supervisor decisions.");
+            }
+        }
+
+        private static bool UserHasAnyRole(
+            IOrganizationService service,
+            Guid userId,
+            object[] roleNames)
+        {
+            QueryExpression directQuery =
+                new QueryExpression("role");
+
+            directQuery.ColumnSet =
+                new ColumnSet("roleid");
+
+            directQuery.TopCount = 1;
+
+            directQuery.Criteria.AddCondition(
+                "name",
+                ConditionOperator.In,
+                roleNames);
+
+            LinkEntity userRoleLink =
+                directQuery.AddLink(
+                    "systemuserroles",
+                    "roleid",
+                    "roleid");
+
+            userRoleLink.LinkCriteria.AddCondition(
+                "systemuserid",
+                ConditionOperator.Equal,
+                userId);
+
+            if (service.RetrieveMultiple(directQuery)
+                .Entities.Count > 0)
+            {
+                return true;
+            }
+
+            QueryExpression teamQuery =
+                new QueryExpression("role");
+
+            teamQuery.ColumnSet =
+                new ColumnSet("roleid");
+
+            teamQuery.TopCount = 1;
+
+            teamQuery.Criteria.AddCondition(
+                "name",
+                ConditionOperator.In,
+                roleNames);
+
+            LinkEntity teamRoleLink =
+                teamQuery.AddLink(
+                    "teamroles",
+                    "roleid",
+                    "roleid");
+
+            LinkEntity membershipLink =
+                teamRoleLink.AddLink(
+                    "teammembership",
+                    "teamid",
+                    "teamid");
+
+            membershipLink.LinkCriteria.AddCondition(
+                "systemuserid",
+                ConditionOperator.Equal,
+                userId);
+
+            return service.RetrieveMultiple(teamQuery)
+                .Entities.Count > 0;
+        }
+
+        // ==========================================
+        // EXISTING: APPROVE
+        // ==========================================
+
         private static void ApproveComplaint(
             Entity complaint,
             Entity decision,
             IOrganizationService service,
+            IOrganizationService systemService,
             ITracingService tracingService)
         {
             ValidateUnderReview(complaint);
 
-            // Recheck superseding complaints (CM-08, assumption A15).
             SupersedingComplaintEvaluator evaluator =
                 new SupersedingComplaintEvaluator(service);
 
@@ -229,7 +428,6 @@ namespace ACRVS.Validations.Complaint
 
             if (candidate != null)
             {
-                // Convert this Approve into Close as Superseded.
                 string candidateNumber =
                     candidate.GetAttributeValue<string>(
                         LogicalNames.ComplaintNumber);
@@ -254,25 +452,23 @@ namespace ACRVS.Validations.Complaint
                 decision[LogicalNames.Comments] =
                     string.IsNullOrWhiteSpace(existingComments)
                         ? automaticComment
-                        : existingComments.Trim() + " (" + automaticComment + ")";
+                        : existingComments.Trim() +
+                          " (" + automaticComment + ")";
 
-                // This decision becomes the Close as Superseded row,
-                // so no second system row is written.
-                new ClosureService(service).CloseAsSuperseded(
-                    complaint.Id,
-                    candidate.Id,
-                    false);
+                new ClosureService(systemService)
+                    .CloseAsSuperseded(
+                        complaint.Id,
+                        candidate.Id,
+                        false);
 
                 tracingService.Trace(
                     "Approve converted to Close as Superseded.");
-
                 return;
             }
 
-            // BRD 5.3.3: a lower-severity complaint in the same unit that
-            // still holds an Issued voucher must be cancelled first.
             Entity lowerWithVoucher =
-                evaluator.FindLowerSeverityWithIssuedVoucher(complaint);
+                evaluator.FindLowerSeverityWithIssuedVoucher(
+                    complaint);
 
             if (lowerWithVoucher != null)
             {
@@ -284,7 +480,6 @@ namespace ACRVS.Validations.Complaint
                     "Cancel it before approving this complaint.");
             }
 
-            // Verify an existing Pending Approval voucher.
             VoucherService vouchers =
                 new VoucherService(service);
 
@@ -298,7 +493,6 @@ namespace ACRVS.Validations.Complaint
                     "No Pending Approval voucher exists.");
             }
 
-            // Calculate and validate live voucher history.
             VoucherHistoryResult history =
                 ValidateApprovalHistory(
                     complaint,
@@ -306,10 +500,10 @@ namespace ACRVS.Validations.Complaint
                     service,
                     tracingService);
 
-            // Update Complaint approval details.
-            Entity update = new Entity(
-                LogicalNames.Complaint,
-                complaint.Id);
+            Entity update =
+                new Entity(
+                    LogicalNames.Complaint,
+                    complaint.Id);
 
             update[LogicalNames.ComplaintStatus] =
                 new OptionSetValue(ApprovedStatus);
@@ -327,21 +521,24 @@ namespace ACRVS.Validations.Complaint
             update[LogicalNames.HistoryCheckedOn] =
                 history.CheckedOn;
 
-            service.Update(update);
+            systemService.Update(update);
 
             tracingService.Trace(
                 "Complaint approved. Voucher issuance can begin.");
         }
 
-        // Supervisor closes an Under Review complaint as Superseded (V32).
+        // ==========================================
+        // EXISTING: CLOSE AS SUPERSEDED
+        // ==========================================
+
         private static void CloseAsSupersededComplaint(
             Entity complaint,
             Entity decision,
             IOrganizationService service,
+            IOrganizationService systemService,
             ITracingService tracingService)
         {
             ValidateUnderReview(complaint);
-
             RequireComments(decision);
 
             EntityReference superseding =
@@ -358,7 +555,8 @@ namespace ACRVS.Validations.Complaint
                 new SupersedingComplaintEvaluator(service)
                     .FindCandidate(complaint);
 
-            if (candidate == null || candidate.Id != superseding.Id)
+            if (candidate == null ||
+                candidate.Id != superseding.Id)
             {
                 throw new InvalidPluginExecutionException(
                     "The selected complaint is not a valid superseding complaint: " +
@@ -366,22 +564,25 @@ namespace ACRVS.Validations.Complaint
                     "and a higher severity.");
             }
 
-            // The Supervisor's decision is the Decision row, so no system row.
-            new ClosureService(service).CloseAsSuperseded(
-                complaint.Id,
-                superseding.Id,
-                false);
+            new ClosureService(systemService)
+                .CloseAsSuperseded(
+                    complaint.Id,
+                    superseding.Id,
+                    false);
         }
 
-        // Rejects the pending voucher and closes the complaint.
+        // ==========================================
+        // EXISTING: REJECT
+        // ==========================================
+
         private static void RejectComplaint(
             Entity complaint,
             Entity decision,
             IOrganizationService service,
+            IOrganizationService systemService,
             ITracingService tracingService)
         {
             ValidateUnderReview(complaint);
-
             RequireComments(decision);
 
             VoucherService vouchers =
@@ -393,20 +594,22 @@ namespace ACRVS.Validations.Complaint
 
             if (pending != null)
             {
-                Entity voucherUpdate = new Entity(
-                    LogicalNames.Voucher,
-                    pending.Id);
+                Entity voucherUpdate =
+                    new Entity(
+                        LogicalNames.Voucher,
+                        pending.Id);
 
                 voucherUpdate[LogicalNames.VoucherStatus] =
                     new OptionSetValue(
                         OptionSetValues.VoucherStatus.Rejected);
 
-                service.Update(voucherUpdate);
+                systemService.Update(voucherUpdate);
             }
 
-            Entity update = new Entity(
-                LogicalNames.Complaint,
-                complaint.Id);
+            Entity update =
+                new Entity(
+                    LogicalNames.Complaint,
+                    complaint.Id);
 
             update[LogicalNames.ComplaintStatus] =
                 new OptionSetValue(Closed);
@@ -419,26 +622,29 @@ namespace ACRVS.Validations.Complaint
                 new OptionSetValue(
                     OptionSetValues.ApprovalDecision.Rejected);
 
-            service.Update(update);
+            systemService.Update(update);
 
             tracingService.Trace(
                 "Complaint rejected and closed.");
         }
 
-        // Sends the complaint back for additional information.
+        // ==========================================
+        // EXISTING: SEND BACK
+        // ==========================================
+
         private static void SendBackComplaint(
             Entity complaint,
             Entity decision,
-            IOrganizationService service,
+            IOrganizationService systemService,
             ITracingService tracingService)
         {
             ValidateUnderReview(complaint);
-
             RequireComments(decision);
 
-            Entity update = new Entity(
-                LogicalNames.Complaint,
-                complaint.Id);
+            Entity update =
+                new Entity(
+                    LogicalNames.Complaint,
+                    complaint.Id);
 
             update[LogicalNames.ComplaintStatus] =
                 new OptionSetValue(InfoRequested);
@@ -447,24 +653,30 @@ namespace ACRVS.Validations.Complaint
                 new OptionSetValue(
                     OptionSetValues.ApprovalDecision.SentBack);
 
-            service.Update(update);
+            systemService.Update(update);
 
             tracingService.Trace(
                 "Complaint moved to Info Requested.");
         }
 
-        // Closes an Under Review complaint with Closure Reason Other.
+        // ==========================================
+        // EXISTING: CLOSE AS OTHER
+        // ==========================================
+
         private static void CloseAsOtherComplaint(
             Entity complaint,
             Entity decision,
             IOrganizationService service,
+            IOrganizationService systemService,
             ITracingService tracingService)
         {
             ValidateUnderReview(complaint);
 
-            string comments = RequireComments(decision);
+            string comments =
+                RequireComments(decision);
 
-            VoucherService vouchers = new VoucherService(service);
+            VoucherService vouchers =
+                new VoucherService(service);
 
             Entity pending = vouchers.Find(
                 complaint.Id,
@@ -472,20 +684,22 @@ namespace ACRVS.Validations.Complaint
 
             if (pending != null)
             {
-                Entity voucherUpdate = new Entity(
-                    LogicalNames.Voucher,
-                    pending.Id);
+                Entity voucherUpdate =
+                    new Entity(
+                        LogicalNames.Voucher,
+                        pending.Id);
 
                 voucherUpdate[LogicalNames.VoucherStatus] =
                     new OptionSetValue(
                         OptionSetValues.VoucherStatus.Rejected);
 
-                service.Update(voucherUpdate);
+                systemService.Update(voucherUpdate);
             }
 
-            Entity update = new Entity(
-                LogicalNames.Complaint,
-                complaint.Id);
+            Entity update =
+                new Entity(
+                    LogicalNames.Complaint,
+                    complaint.Id);
 
             update[LogicalNames.ComplaintStatus] =
                 new OptionSetValue(
@@ -495,24 +709,276 @@ namespace ACRVS.Validations.Complaint
                 new OptionSetValue(
                     OptionSetValues.ClosureReason.Other);
 
-            update["rjp_closurejustification"] = comments;
+            update["rjp_closurejustification"] =
+                comments;
 
-            service.Update(update);
+            systemService.Update(update);
 
             tracingService.Trace(
                 "Complaint closed with Closure Reason Other.");
         }
 
-        // Applies an override without approving or issuing a voucher.
-        private static void OverrideSeverity(
+        // ==========================================
+        // NEW: REOPEN COMPLAINT
+        // ==========================================
+
+        private static void ReopenComplaint(
             Entity complaint,
             Entity decision,
             IOrganizationService service,
+            IOrganizationService systemService,
+            ITracingService tracingService)
+        {
+            tracingService.Trace(
+                "ReopenComplaint: Processing started. ComplaintId={0}",
+                complaint.Id);
+
+            // Mandatory fresh reopening justification.
+            RequireComments(decision);
+
+            // Retrieve latest Complaint state.
+            Entity current = service.Retrieve(
+                LogicalNames.Complaint,
+                complaint.Id,
+                new ColumnSet(
+                    LogicalNames.ComplaintStatus,
+                    LogicalNames.Customer,
+                    ClosureReasonField,
+                    SupersededByField));
+
+            OptionSetValue status =
+                current.GetAttributeValue<OptionSetValue>(
+                    LogicalNames.ComplaintStatus);
+
+            if (status == null ||
+                status.Value != Closed)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Only a Closed Complaint can be reopened.");
+            }
+
+            OptionSetValue closureReason =
+                current.GetAttributeValue<OptionSetValue>(
+                    ClosureReasonField);
+
+            if (closureReason == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Closure Reason is required before reopening.");
+            }
+
+            bool allowedReason =
+                closureReason.Value == ClosureReasonVoucherIssued ||
+                closureReason.Value ==
+                    OptionSetValues.ClosureReason.VoucherRejected ||
+                closureReason.Value == ClosureReasonSuperseded;
+
+            if (!allowedReason)
+            {
+                throw new InvalidPluginExecutionException(
+                    "The Closure Reason of this Complaint does not allow reopening.");
+            }
+
+            VoucherService voucherService =
+                new VoucherService(service);
+
+            // Protect current Complaint's Issued Voucher.
+            Entity issuedVoucher = voucherService.Find(
+                complaint.Id,
+                OptionSetValues.VoucherStatus.Issued);
+
+            if (issuedVoucher != null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Cancel the Issued Voucher before reopening this Complaint.");
+            }
+
+            // Protect superseding Complaint's Issued Voucher.
+            if (closureReason.Value ==
+                ClosureReasonSuperseded)
+            {
+                EntityReference supersededBy =
+                    current.GetAttributeValue<EntityReference>(
+                        SupersededByField);
+
+                if (supersededBy == null)
+                {
+                    throw new InvalidPluginExecutionException(
+                        "The superseding Complaint could not be found, " +
+                        "so this Complaint cannot be reopened.");
+                }
+
+                Entity supersedingComplaint = service.Retrieve(
+                    LogicalNames.Complaint,
+                    supersededBy.Id,
+                    new ColumnSet(LogicalNames.ComplaintStatus));
+
+                Entity supersedingIssuedVoucher =
+                    voucherService.Find(
+                        supersedingComplaint.Id,
+                        OptionSetValues.VoucherStatus.Issued);
+
+                if (supersedingIssuedVoucher != null)
+                {
+                    throw new InvalidPluginExecutionException(
+                        "The superseding Complaint has an Issued Voucher. " +
+                        "Cancel it before reopening this Complaint.");
+                }
+            }
+
+            EntityReference customer =
+                current.GetAttributeValue<EntityReference>(
+                    LogicalNames.Customer);
+
+            if (customer == null)
+            {
+                throw new InvalidPluginExecutionException(
+                    "Customer is required to reopen the Complaint.");
+            }
+
+            // Find the latest previous non-pending Voucher.
+            Guid? previousVoucherId =
+                FindPreviousVoucherId(
+                    complaint.Id,
+                    service);
+
+            tracingService.Trace(
+                "ReopenComplaint: PreviousVoucherId={0}",
+                previousVoucherId.HasValue
+                    ? previousVoucherId.Value.ToString()
+                    : "None");
+
+            // Reuse existing VoucherService functionality.
+            VoucherService systemVoucherService =
+                new VoucherService(
+                    systemService,
+                    tracingService);
+
+            Guid pendingVoucherId =
+                systemVoucherService.EnsurePending(
+                    complaint.Id,
+                    customer,
+                    previousVoucherId);
+
+            tracingService.Trace(
+                "ReopenComplaint: PendingVoucherId={0}",
+                pendingVoucherId);
+
+            // Ensure linkage when an existing Pending voucher
+            // was reused rather than newly created.
+            if (previousVoucherId.HasValue &&
+                previousVoucherId.Value != pendingVoucherId)
+            {
+                Entity pendingVoucher =
+                    systemService.Retrieve(
+                        LogicalNames.Voucher,
+                        pendingVoucherId,
+                        new ColumnSet(PreviousVoucherField));
+
+                EntityReference existingPrevious =
+                    pendingVoucher.GetAttributeValue<EntityReference>(
+                        PreviousVoucherField);
+
+                if (existingPrevious == null)
+                {
+                    Entity link =
+                        new Entity(
+                            LogicalNames.Voucher,
+                            pendingVoucherId);
+
+                    link[PreviousVoucherField] =
+                        new EntityReference(
+                            LogicalNames.Voucher,
+                            previousVoucherId.Value);
+
+                    systemService.Update(link);
+
+                    tracingService.Trace(
+                        "ReopenComplaint: Previous Voucher linked.");
+                }
+            }
+
+            // Return Complaint to Supervisor review.
+            Entity update =
+                new Entity(
+                    LogicalNames.Complaint,
+                    complaint.Id);
+
+            update[LogicalNames.ComplaintStatus] =
+                new OptionSetValue(UnderReview);
+
+            // Closure Reason belongs to the previous Closed state.
+            update[ClosureReasonField] = null;
+
+            update[LogicalNames.ApprovalDecision] =
+                new OptionSetValue(
+                    OptionSetValues.ApprovalDecision.Pending);
+
+            // Preserve ReviewStartedOn until the approved
+            // review-duration definition is confirmed.
+            systemService.Update(update);
+
+            tracingService.Trace(
+                "ReopenComplaint: Complaint moved to Under Review. " +
+                "Approval Decision set to Pending.");
+
+            tracingService.Trace(
+                "ReopenComplaint: Completed successfully.");
+        }
+
+        // Finds the latest previous non-Pending Voucher.
+        private static Guid? FindPreviousVoucherId(
+            Guid complaintId,
+            IOrganizationService service)
+        {
+            QueryExpression query =
+                new QueryExpression(LogicalNames.Voucher);
+
+            query.ColumnSet =
+                new ColumnSet(false);
+
+            query.TopCount = 1;
+
+            query.Criteria.AddCondition(
+                LogicalNames.LinkedComplaint,
+                ConditionOperator.Equal,
+                complaintId);
+
+            query.Criteria.AddCondition(
+                LogicalNames.VoucherStatus,
+                ConditionOperator.NotEqual,
+                OptionSetValues.VoucherStatus.PendingApproval);
+
+            query.Orders.Add(
+                new OrderExpression(
+                    "createdon",
+                    OrderType.Descending));
+
+            EntityCollection result =
+                service.RetrieveMultiple(query);
+
+            if (result.Entities.Count == 0)
+            {
+                return null;
+            }
+
+            return result.Entities[0].Id;
+        }
+
+        // ==========================================
+        // EXISTING: OVERRIDE SEVERITY
+        // ==========================================
+
+        private static void OverrideSeverity(
+            Entity complaint,
+            Entity decision,
+            IOrganizationService systemService,
             ITracingService tracingService)
         {
             ValidateUnderReview(complaint);
 
-            string comments = RequireComments(decision);
+            string comments =
+                RequireComments(decision);
 
             OptionSetValue newSeverity =
                 decision.GetAttributeValue<OptionSetValue>(
@@ -526,53 +992,57 @@ namespace ACRVS.Validations.Complaint
 
             int value = newSeverity.Value;
 
-            if (value != OptionSetValues.OverrideSeverity.Moderate &&
-                value != OptionSetValues.OverrideSeverity.Major &&
-                value != OptionSetValues.OverrideSeverity.Critical)
+            if (value !=
+                    OptionSetValues.OverrideSeverity.Moderate &&
+                value !=
+                    OptionSetValues.OverrideSeverity.Major &&
+                value !=
+                    OptionSetValues.OverrideSeverity.Critical)
             {
                 throw new InvalidPluginExecutionException(
                     "Only Moderate, Major or Critical can be selected.");
             }
 
-            Entity update = new Entity(
-                LogicalNames.Complaint,
-                complaint.Id);
+            Entity update =
+                new Entity(
+                    LogicalNames.Complaint,
+                    complaint.Id);
 
             update[LogicalNames.OverriddenSeverityField] =
                 new OptionSetValue(value);
 
-            update[LogicalNames.OverrideReasonField] = comments;
+            update[LogicalNames.OverrideReasonField] =
+                comments;
 
-            // Effective Severity uses the Original Severity choice.
             update[LogicalNames.EffectiveSeverity] =
                 new OptionSetValue(
                     MapOverrideToOriginalSeverity(value));
 
-            service.Update(update);
+            systemService.Update(update);
 
             tracingService.Trace(
                 "Severity overridden. Complaint remains Under Review.");
         }
 
-        // Checks that the complaint is awaiting Supervisor review.
         private static void ValidateUnderReview(Entity complaint)
         {
             OptionSetValue status =
                 complaint.GetAttributeValue<OptionSetValue>(
                     LogicalNames.ComplaintStatus);
 
-            if (status == null || status.Value != UnderReview)
+            if (status == null ||
+                status.Value != UnderReview)
             {
                 throw new InvalidPluginExecutionException(
                     "Only an Under Review Complaint can be processed.");
             }
         }
 
-        // Requires an explanation for decisions that need comments.
         private static string RequireComments(Entity decision)
         {
             string comments =
-                decision.GetAttributeValue<string>(LogicalNames.Comments);
+                decision.GetAttributeValue<string>(
+                    LogicalNames.Comments);
 
             if (string.IsNullOrWhiteSpace(comments))
             {
@@ -583,7 +1053,6 @@ namespace ACRVS.Validations.Complaint
             return comments.Trim();
         }
 
-        // Converts Override Severity values to Original Severity values.
         private static int MapOverrideToOriginalSeverity(int value)
         {
             switch (value)
@@ -603,14 +1072,12 @@ namespace ACRVS.Validations.Complaint
             }
         }
 
-        // Identifies Retry Issuance using the configured decision value.
         private static bool IsRetryDecision(int decisionType)
         {
             return decisionType ==
                 OptionSetValues.DecisionType.RetryIssuance;
         }
 
-        // Captures severity and review duration before applying a decision.
         private static void PopulateDecisionSnapshots(
             Entity complaint,
             Entity decision,
@@ -647,8 +1114,10 @@ namespace ACRVS.Validations.Complaint
 
             if (reviewStartedOn.HasValue)
             {
-                decimal reviewHours = Convert.ToDecimal(
-                    (DateTime.UtcNow - reviewStartedOn.Value).TotalHours);
+                decimal reviewHours =
+                    Convert.ToDecimal(
+                        (DateTime.UtcNow -
+                         reviewStartedOn.Value).TotalHours);
 
                 decision[LogicalNames.ReviewHours] =
                     Math.Round(
@@ -658,7 +1127,6 @@ namespace ACRVS.Validations.Complaint
             }
         }
 
-        // Calculates live voucher history and validates supervisor comments.
         private static VoucherHistoryResult ValidateApprovalHistory(
             Entity complaint,
             Entity decision,
@@ -675,7 +1143,6 @@ namespace ACRVS.Validations.Complaint
                     "Customer is required for approval.");
             }
 
-            // Calculate live voucher history.
             VoucherHistoryService historyService =
                 new VoucherHistoryService(
                     service,
@@ -684,14 +1151,12 @@ namespace ACRVS.Validations.Complaint
             VoucherHistoryResult history =
                 historyService.Calculate(customer.Id);
 
-            // Populate Complaint Decision snapshots.
             decision[LogicalNames.PriorVoucherCount] =
                 history.VoucherCount;
 
             decision[LogicalNames.HistoryWarning] =
                 history.HistoryWarning;
 
-            // Require comments when the customer exceeds the voucher limit.
             if (history.HistoryWarning)
             {
                 string comments =
