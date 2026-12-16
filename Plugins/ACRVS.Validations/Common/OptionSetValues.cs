@@ -49,6 +49,7 @@
             public const int CloseAsSuperseded = 6;
             public const int RetryIssuance = 7;
             public const int CloseAsOther = 8;
+            public const int Reopen = 9;
         }
 
         internal static class OverrideSeverity
