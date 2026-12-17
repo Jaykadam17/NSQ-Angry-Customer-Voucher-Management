@@ -125,7 +125,8 @@ namespace ACRVS.Validations.Voucher
             voucher[LogicalNames.VoucherStatus] = new OptionSetValue(OptionSetValues.VoucherStatus.Issued);
             voucher[LogicalNames.IssueDate] = issueDate;
             voucher[LogicalNames.ExpiryDate] = issueDate.AddDays(validityDays);
-            voucher[LogicalNames.SeveritySnapshot] = severity;
+            voucher[LogicalNames.SeveritySnapshot] = new OptionSetValue(
+                    MapVoucherSeverity(severity.Value));
             voucher[LogicalNames.CustomerTierSnapshot] = tier;
             voucher[LogicalNames.IncidentTypeSnapshot] =
                 complaint.GetAttributeValue<OptionSetValue>(LogicalNames.IncidentType);
@@ -164,6 +165,26 @@ namespace ACRVS.Validations.Voucher
             update[LogicalNames.IssuanceError] =
                 message != null && message.Length > 2000 ? message.Substring(0, 2000) : message;
             service.Update(update);
+        }
+
+        // Converts Complaint Severity to Voucher Severity Snapshot values.
+        private static int MapVoucherSeverity(int severity)
+        {
+            switch (severity)
+            {
+                case OptionSetValues.Severity.Moderate:
+                    return OptionSetValues.OverrideSeverity.Moderate;
+
+                case OptionSetValues.Severity.Major:
+                    return OptionSetValues.OverrideSeverity.Major;
+
+                case OptionSetValues.Severity.Critical:
+                    return OptionSetValues.OverrideSeverity.Critical;
+
+                default:
+                    throw new InvalidPluginExecutionException(
+                        "Unsupported severity for Voucher issuance.");
+            }
         }
     }
 }
