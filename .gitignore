@@ -1,0 +1,28 @@
+# Visual Studio
+.vs/
+bin/
+obj/
+
+# NuGet
+packages/
+
+# User specific files
+*.user
+*.suo
+
+# Visual Studio files
+*.userosscache
+*.sln.docstates
+
+# Build logs
+*.log
+
+# ReSharper
+_ReSharper*/
+*.ReSharper
+
+# Publish output
+publish/
+
+# Test results
+TestResults/
